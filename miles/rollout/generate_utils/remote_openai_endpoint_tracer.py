@@ -141,16 +141,29 @@ class RemoteOpenAIEndpointTracer:
     async def collect_samples(
         self, *, max_seq_len: int | None = None, agent_metadata: dict | None = None
     ) -> RemoteSamplesReply:
-        """Collect server-assembled samples, then delete the session like the local tracer."""
+        """Retry transient sample-fetch failures before deleting the session."""
         body: dict[str, Any] = {"max_seq_len": max_seq_len}
         if agent_metadata is not None:
             body["metadata"] = agent_metadata
         try:
-            response = await self.client.post(
-                f"{self.base_url}/samples", json=body, headers=self.headers, timeout=self.timeout
-            )
-            response.raise_for_status()
-            return await asyncio.to_thread(decode_remote_samples, response.content)
+            for attempt in range(3):
+                try:
+                    response = await self.client.post(
+                        f"{self.base_url}/samples", json=body, headers=self.headers, timeout=self.timeout
+                    )
+                    response.raise_for_status()
+                except (httpx.TransportError, httpx.HTTPStatusError) as exc:
+                    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in {502, 503, 504}:
+                        raise
+                    if attempt == 2:
+                        raise
+                    delay = 2**attempt
+                    logger.warning(
+                        "Sample fetch for session %s failed; retrying in %ss: %s", self.session_id, delay, exc
+                    )
+                    await asyncio.sleep(delay)
+                else:
+                    return await asyncio.to_thread(decode_remote_samples, response.content)
         finally:
             try:
                 await self.close()
