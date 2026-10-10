@@ -1,0 +1,14 @@
+miles/rollout/generate_utils/remote_openai_endpoint_tracer.py
+  h_3805a2b1124b31 144,149-166
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "34aa43edd906df0c5546008f11d8d7376828df3e",
+  "prompts": {},
+  "humans": {
+    "h_3805a2b1124b31": {
+      "author": "Mathew Han <mathewjhan@gmail.com>"
+    }
+  }
+}
