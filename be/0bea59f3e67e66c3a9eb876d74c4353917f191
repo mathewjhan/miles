@@ -1,0 +1,127 @@
+examples/infra_features/score_centering/README.md
+  s_09e20f2a991141::t_2256169b2de795 3,30-44,56,107,111,118
+tests/fast/rollout/test_sglang_rollout.py
+  s_09e20f2a991141::t_0d7fb7aa1d0d63 20
+tests/fast/utils/test_arguments.py
+  s_09e20f2a991141::t_6c0db26c6708b8 4523
+miles/utils/rollout_topk_logprobs.py
+  s_09e20f2a991141::t_2d843bc9c654a8 66-68
+  s_09e20f2a991141::t_3bf8117dafe96c 46-47,56,58,63,71,74,76
+  s_09e20f2a991141::t_f952956b72b92e 42-45
+tests/fast/rollout/generate_utils/test_score_centering_native.py
+  s_09e20f2a991141::t_2d843bc9c654a8 40-45,59-61,89-91,96-97
+  s_09e20f2a991141::t_46d0991d6fbb1f 8,15-16,18-19,28-34,37-39,51,57-58,62-65,68,70,72-73,101-102,109-113,122-123,125,141
+miles/rollout/generate_utils/tool_call_utils.py
+  s_09e20f2a991141::t_f12bca3ec50c30 16,72
+tests/fast/backends/training_utils/test_score_centering_distributed.py
+  s_09e20f2a991141::t_fae2112e84dedb 112,125,161,166-167,179,181-182,185,234-239,288-289
+  s_09e20f2a991141::t_793f449dbacb4f 183
+  s_09e20f2a991141::t_2d843bc9c654a8 162-164
+tests/fast/backends/training_utils/loss/test_response_layout.py
+  s_09e20f2a991141::t_89c8538d640743 317-328
+  s_09e20f2a991141::t_d86483a2d7ac9e 315,333-341
+  s_09e20f2a991141::t_0d7fb7aa1d0d63 272
+  s_09e20f2a991141::t_f546c8de4a6ca6 316
+miles/backends/training_utils/torch_native/actor.py
+  s_09e20f2a991141::t_8b92c34b4ad1ce 71-72
+tests/fast/utils/output_store/test_trainer_columns.py
+  s_09e20f2a991141::t_6a6403195e7922 93-102
+tests/fast/fixtures/session_fixtures.py
+  s_09e20f2a991141::t_b9f97f61340b3e 40
+miles/rollout/generate_utils/generate_endpoint_utils.py
+  s_09e20f2a991141::t_2d843bc9c654a8 11-14
+  s_09e20f2a991141::t_8b92c34b4ad1ce 169,251-252
+tests/fast/rollout/generate_utils/test_generate_endpoint_utils.py
+  s_09e20f2a991141::t_0d7fb7aa1d0d63 50
+tests/fast/rollout/generate_utils/test_sampling_mask.py
+  s_09e20f2a991141::t_0d7fb7aa1d0d63 46,118
+tests/fast/rollout/test_sglang_opd_request_contract.py
+  s_09e20f2a991141::t_0d7fb7aa1d0d63 53
+miles/backends/training_utils/loss/hub/response_layout.py
+  s_09e20f2a991141::t_369b00c5cb156d 78,123,125,258,268,271-274,440,442-443
+tests/fast/rollout/generate_utils/test_score_centering_contracts.py
+  s_09e20f2a991141::t_6a6403195e7922 7,347-349,351,362-367
+  s_09e20f2a991141::t_75c00b2d2f9182 8,305-308,315-326,338,345-346,368-392,395,399-404
+  s_09e20f2a991141::t_89c8538d640743 350,352-361
+  s_09e20f2a991141::t_2d843bc9c654a8 11-14,309-314,327-337,339-344,393-394,396-398
+tests/fast/backends/training_utils/test_score_centering_pipeline.py
+  s_09e20f2a991141::t_6a6403195e7922 31,52,100-104,160
+  s_09e20f2a991141::t_c8a782be80ac6b 8,12,17,23,50,54-55,58-60,66-69,72-73,75-77,86,93-97,105,119-126,128-130,132-139,141-145,155-157
+  s_09e20f2a991141::t_89c8538d640743 18-22,32
+  s_09e20f2a991141::t_2d843bc9c654a8 25-30,51,53,61-65,78-85,90-92,131,140,146-154
+miles/rollout/session/config.py
+  s_09e20f2a991141::t_f12bca3ec50c30 44,86
+miles/backends/training_utils/loss/hub/score_centering_loss.py
+  s_09e20f2a991141::t_369b00c5cb156d 98,101-102,106-119,125,127-129,133,136,143-144,147,149,158,164,203
+  s_09e20f2a991141::t_2d843bc9c654a8 120-124,159-163
+miles/utils/args/configs/algo.py
+  s_09e20f2a991141::t_2d843bc9c654a8 115-120
+miles/backends/training_utils/metrics/log_utils.py
+  s_09e20f2a991141::t_d0a7d6b78a3ac3 208-209
+miles/rollout/session/samples/merge.py
+  s_09e20f2a991141::t_f12bca3ec50c30 161-162
+  s_09e20f2a991141::t_2d843bc9c654a8 17
+miles/utils/types.py
+  s_09e20f2a991141::t_f12bca3ec50c30 190-191,383-387,435-437,484-485
+tests/fast/fixtures/score_centering_fixtures.py
+  s_09e20f2a991141::t_2d843bc9c654a8 145-153
+  s_09e20f2a991141::t_b9f97f61340b3e 44-45
+  s_09e20f2a991141::t_46d0991d6fbb1f 140-144
+miles/rollout/session/samples/codec.py
+  s_09e20f2a991141::t_f12bca3ec50c30 43-44,78,173
+  s_09e20f2a991141::t_2d843bc9c654a8 260-263
+miles/ray/rollout/train_data_conversion.py
+  s_09e20f2a991141::t_8b92c34b4ad1ce 6,37-38,176-181,537-538
+miles/backends/megatron_utils/model.py
+  s_09e20f2a991141::t_8b92c34b4ad1ce 512-513
+miles/rollout/generate_utils/sample_utils.py
+  s_09e20f2a991141::t_f12bca3ec50c30 5,179-180
+tests/fast/ray/rollout/conftest.py
+  s_09e20f2a991141::t_0d7fb7aa1d0d63 46
+tests/fast/rollout/session/test_config.py
+  s_09e20f2a991141::t_6c0db26c6708b8 76
+  s_09e20f2a991141::t_0d7fb7aa1d0d63 40,216
+miles/utils/arguments.py
+  s_09e20f2a991141::t_996a66ab34fbe1 1295,1299
+  s_09e20f2a991141::t_2d843bc9c654a8 1296-1298
+  s_09e20f2a991141::t_d0a7d6b78a3ac3 2186
+tests/fast/rollout/session/test_score_centering.py
+  s_09e20f2a991141::t_063d5f1fe791a6 10,28,55,60-65,72-73,76-79,87-88,99,102-106,131-132,134-135,151,155,157-158,176-180
+  s_09e20f2a991141::t_2d843bc9c654a8 29-36
+  s_09e20f2a991141::t_b9f97f61340b3e 221,223-224
+tests/fast/backends/training_utils/test_true_on_policy_data_log_dtype.py
+  s_09e20f2a991141::t_211bd70a436299 87-96
+  s_09e20f2a991141::t_d0a7d6b78a3ac3 97,116,132
+tests/fast/packages/miles_dashboard/dummy_dump.py
+  s_09e20f2a991141::t_d0a7d6b78a3ac3 168
+miles/rollout/generate_utils/distribution_samples.py
+  s_09e20f2a991141::t_5957dd18f5d865 1-23,30-47,53-79,83-92
+  s_09e20f2a991141::t_2d843bc9c654a8 24-29,48-52,80-82
+miles/rollout/session/request_args.py
+  s_09e20f2a991141::t_f12bca3ec50c30 20,105,109
+miles/utils/score_centering.py
+  s_09e20f2a991141::t_2d843bc9c654a8 13-15,35-37
+  s_09e20f2a991141::t_996a66ab34fbe1 11-12,16-22,25
+  s_09e20f2a991141::t_3bf8117dafe96c 7,32
+miles/rollout/sglang_rollout.py
+  s_09e20f2a991141::t_8b92c34b4ad1ce 231,297-298
+  s_09e20f2a991141::t_2d843bc9c654a8 17-20
+docs/examples/infra-features/score-centering.md
+  s_09e20f2a991141::t_a43c8c3a3d4507 6,33-47,59,110,114,121
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "be0bea59f3e67e66c3a9eb876d74c4353917f191",
+  "prompts": {},
+  "sessions": {
+    "s_09e20f2a991141": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20f44-6fcc-7542-9276-dbb345c280de",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Mathew Han <mathewjhan@gmail.com>"
+    }
+  }
+}
