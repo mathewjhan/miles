@@ -18,45 +18,26 @@ from miles.utils.types import RolloutBatch
 
 
 def score_candidates(
-    args: Namespace, logits: torch.Tensor, ids: torch.Tensor, *, chunk_size: int
-) -> dict[str, torch.Tensor]:
-    """Score ``ids`` ``[N, 1 + K]`` (sampled token, then rollout candidates) against ``logits`` ``[N, V/TP]``.
-
-    Returns ``selected`` ``[N, 1 + K]``, plus ``entropy`` and ``kl_log_probs`` ``[N]`` when the args need them.
-    """
+    args: Namespace,
+    logits: torch.Tensor,
+    token_ids: torch.Tensor,
+    *,
+    chunk_size: int,
+    support_ids: torch.Tensor | None = None,
+    with_entropy: bool = False,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return logprobs in ``token_ids`` order and shape, plus optional per-row entropy."""
     parallel = get_parallel_state()
-    with_entropy = args.entropy_coef != 0 or args.observe_training_entropy
-    replay = args.use_sampling_support_replay
-    support_only = replay and not args.use_kl_loss
-    selected, entropy = selected_log_probs_and_entropy(
+    return selected_log_probs_and_entropy(
         logits,
-        ids,
+        token_ids,
         group=parallel.tp.group if parallel.tp.size > 1 else None,
         vocab_size=args.backend.vocab_size if args.train_backend == "megatron" else None,
         temperature=args.rollout_temperature,
         chunk_size=chunk_size,
-        with_entropy=with_entropy and (not replay or support_only),
-        sampling_support=support_only,
+        with_entropy=with_entropy,
+        support_ids=support_ids,
     )
-    result = {}
-    if args.use_kl_loss:
-        # The reference forward scores the full vocabulary, not the replayed support.
-        result["kl_log_probs"] = selected[:, 0]
-    if replay and not support_only:
-        # The saved candidates cover the entire realized support. Their
-        # full-vocabulary logprobs share a normalizer, which cancels here.
-        head_valid = ids[:, 1:] >= 0
-        head = selected[:, 1:].masked_fill(~head_valid, -torch.inf)
-        normalizer = torch.logsumexp(head, dim=-1, keepdim=True)
-        normalizer = torch.where(head_valid.any(-1, keepdim=True), normalizer, 0.0)
-        selected = selected - normalizer
-        if with_entropy:
-            head = selected[:, 1:].masked_fill(~head_valid, -torch.inf)
-            entropy = -(head.exp() * torch.where(torch.isfinite(head), head, 0.0)).sum(-1)
-    result["selected"] = selected
-    if with_entropy:
-        result["entropy"] = entropy
-    return result
 
 
 def _regularization(
@@ -111,6 +92,9 @@ def score_centering_loss_function(
 ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
     """Score centering on the microbatch's `ResponseLayout`: packed responses, or padded rows."""
     layout = response_layout(args, batch, logits, sum_of_sample_mean)
+    with_entropy = args.entropy_coef != 0 or args.observe_training_entropy
+    replay = args.use_sampling_support_replay
+    support_only = replay and not args.use_kl_loss
 
     def candidates(sample: int, positions: torch.Tensor) -> torch.Tensor:
         return rollout_topk_candidate_ids(batch, sample, positions)
@@ -120,7 +104,33 @@ def score_centering_loss_function(
 
     def score(chunk: torch.Tensor, tokens: torch.Tensor, candidate_ids: torch.Tensor) -> dict[str, torch.Tensor]:
         ids = torch.cat((tokens.unsqueeze(-1), candidate_ids), dim=-1)
-        return score_candidates(args, chunk, ids, chunk_size=layout.chunk_size)
+        selected, entropy = score_candidates(
+            args,
+            chunk,
+            ids,
+            chunk_size=layout.chunk_size,
+            with_entropy=with_entropy and (not replay or support_only),
+            support_ids=candidate_ids if support_only else None,
+        )
+        result = {}
+        if args.use_kl_loss:
+            # The reference forward scores the full vocabulary, not the replayed support.
+            result["kl_log_probs"] = selected[:, 0]
+        if replay and not support_only:
+            # The saved candidates cover the entire realized support. Their
+            # full-vocabulary logprobs share a normalizer, which cancels here.
+            head_valid = ids[:, 1:] >= 0
+            head = selected[:, 1:].masked_fill(~head_valid, -torch.inf)
+            normalizer = torch.logsumexp(head, dim=-1, keepdim=True)
+            normalizer = torch.where(head_valid.any(-1, keepdim=True), normalizer, 0.0)
+            selected = selected - normalizer
+            if with_entropy:
+                head = selected[:, 1:].masked_fill(~head_valid, -torch.inf)
+                entropy = -(head.exp() * torch.where(torch.isfinite(head), head, 0.0)).sum(-1)
+        result["selected"] = selected
+        if with_entropy:
+            result["entropy"] = entropy
+        return result
 
     return score_centering_objective(
         args,
@@ -149,7 +159,7 @@ def score_centering_objective(
 ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
     """The loss and metrics from rows laid out by the caller: per-sample responses or padded microbatch rows.
 
-    ``scored`` comes from ``score_candidates``; row tensors are ``[N]`` and candidate tensors ``[N, K]``.
+    ``scored`` contains the caller's scores; row tensors are ``[N]`` and candidate tensors ``[N, K]``.
     ``reduce`` sums a ``[N]`` row value into the step loss the way the caller's layout needs.
     """
     selected = scored["selected"]

@@ -4,6 +4,7 @@ import os
 from argparse import Namespace
 from datetime import timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 import torch
@@ -46,18 +47,44 @@ def _layout(parts: list[torch.Tensor], args: Namespace, cp_rank: int) -> torch.T
     return torch.stack(pieces) if args.qkv_format == "bshd" else torch.cat(pieces).unsqueeze(0)
 
 
-def _check_selected(tp: GroupInfo, dtype: torch.dtype, device: torch.device) -> None:
+def _check_selected(tp: GroupInfo, dtype: torch.dtype, device: torch.device, *, with_support: bool) -> None:
     full = (
         torch.randn(4, 8, generator=torch.Generator().manual_seed(31)).to(device=device, dtype=dtype).requires_grad_()
     )
     local = full.detach()[:, tp.rank * 4 : (tp.rank + 1) * 4].clone().requires_grad_()
     ids = torch.tensor([[0, 3, 6, -1], [1, 4, 4, 1], [6, 3, -1, -1], [5, 2, 4, 6]], device=device)
-    actual, entropy = selected_log_probs_and_entropy(
-        local, ids, group=tp.group, vocab_size=7, temperature=0.7, chunk_size=2, with_entropy=True
-    )
-    logp = (full.float()[:, :7] / 0.7).log_softmax(-1)
-    reference = logp.gather(-1, ids.clamp_min(0)).masked_fill(ids < 0, 0)
-    expected_entropy = -(logp.exp() * logp).sum(-1)
+    support_ids = None
+    if with_support:
+        support_ids = torch.tensor(
+            [[6, 0, 3, -1, -1], [4, 1, 0, -1, -1], [-1, -1, -1, -1, -1], [4, 5, 2, 6, 0]], device=device
+        )
+    with patch.object(dist, "all_reduce", wraps=dist.all_reduce) as all_reduce:
+        actual, entropy = selected_log_probs_and_entropy(
+            local,
+            ids,
+            group=tp.group,
+            vocab_size=7,
+            temperature=0.7,
+            chunk_size=2,
+            with_entropy=True,
+            support_ids=support_ids,
+        )
+    scored_ids = torch.cat((ids, support_ids), dim=-1) if with_support else ids
+    expected_sizes = [sum(len(set(row[row >= 0].tolist())) for row in chunk) for chunk in scored_ids.split(2)]
+    if not with_support:
+        # Maximum, denominator, and entropy each reduce one scalar per row.
+        expected_sizes.extend(chunk.size(0) for chunk in ids.split(2) for _ in range(3))
+    assert sorted(call.args[0].numel() for call in all_reduce.call_args_list) == sorted(expected_sizes)
+    support = torch.ones(4, 7, dtype=torch.bool, device=device)
+    if support_ids is not None:
+        support.zero_()
+        for row in range(len(ids)):
+            support[row, support_ids[row][support_ids[row] >= 0]] = True
+    active = support.any(-1, keepdim=True)
+    work = (full.float()[:, :7] / 0.7).masked_fill(~support, -torch.inf)
+    logp = torch.where(active, work, 0.0).log_softmax(-1)
+    reference = logp.gather(-1, ids.clamp_min(0)).masked_fill((ids < 0) | ~active, 0)
+    expected_entropy = -(logp.exp() * logp.masked_fill(~support, 0)).sum(-1)
     torch.testing.assert_close(entropy, expected_entropy, atol=1e-6, rtol=1e-6)
     torch.testing.assert_close(actual, reference, atol=1e-6, rtol=1e-6)
     weights = torch.randn(4, 4, generator=torch.Generator().manual_seed(41)).to(device)
@@ -238,7 +265,8 @@ def _worker(rank: int, rendezvous: str, backend: str) -> None:
         state = {name: singleton for name in ("intra_dp", "intra_dp_cp", "pp", "ep", "etp", "indep_dp")}
         set_parallel_state(ParallelState(**state, tp=tp, cp=cp))
         for dtype in (torch.float32, torch.bfloat16):
-            _check_selected(tp, dtype, device)
+            for with_support in (False, True):
+                _check_selected(tp, dtype, device, with_support=with_support)
         for layout in ("thd", "bshd", "allgather", "bshd_allgather"):
             for mode in ("none", "tis", "mis"):
                 _check_loss(tp, cp, layout, mode, device)

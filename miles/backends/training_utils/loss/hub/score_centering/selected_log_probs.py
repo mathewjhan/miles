@@ -36,10 +36,19 @@ class _SelectedLogProbs(torch.autograd.Function):
             dist.all_reduce(maximum, op=dist.ReduceOp.MAX, group=group)
         probabilities = (work - maximum).exp()
         denominator = probabilities.sum(-1, keepdim=True)
-        selected = torch.where(local, work.gather(-1, local_ids), 0.0)
+        # Include the row so equal token IDs at different positions stay distinct.
+        offsets = torch.arange(logits.size(0), device=logits.device).unsqueeze(-1) * vocab_size
+        unique_ids, inverse = torch.unique((token_ids + offsets)[valid], return_inverse=True)
+        unique_rows = unique_ids // vocab_size
+        unique_local_ids = unique_ids % vocab_size - rank * width
+        unique_local = (unique_local_ids >= 0) & (unique_local_ids < width)
+        unique_logits = torch.where(unique_local, work[unique_rows, unique_local_ids.clamp(0, width - 1)], 0.0)
         if group is not None:
             dist.all_reduce(denominator, group=group)
-            dist.all_reduce(selected, group=group)
+            if unique_logits.numel():
+                dist.all_reduce(unique_logits, group=group)
+        selected = logits.new_zeros(token_ids.shape)
+        selected[valid] = unique_logits[inverse]
         probabilities.div_(denominator)
         entropy = probabilities.new_zeros(probabilities.size(0))
         if with_entropy:
@@ -65,13 +74,14 @@ class _SelectedLogProbs(torch.autograd.Function):
 
 
 class _SupportLogProbs(torch.autograd.Function):
-    """Score the sampled token and complete support without saving vocabulary-sized probabilities."""
+    """Score requested IDs against a separate support without saving vocabulary-sized probabilities."""
 
     @staticmethod
     def forward(
         ctx: Any,
         logits: torch.Tensor,
         token_ids: torch.Tensor,
+        support_ids: torch.Tensor,
         group: dist.ProcessGroup | None,
         temperature: float,
         with_entropy: bool,
@@ -83,23 +93,45 @@ class _SupportLogProbs(torch.autograd.Function):
         local = valid & (local_ids >= 0) & (local_ids < width)
         local_ids = local_ids.clamp(0, width - 1)
         dtype = torch.float64 if logits.dtype == torch.float64 else torch.float32
-        selected = torch.where(local, logits.gather(-1, local_ids).to(dtype), 0.0) / temperature
-        if group is not None:
-            dist.all_reduce(selected, group=group)
-        head_valid = valid[:, 1:]
+        head_valid = support_ids >= 0
+        head_local_ids = support_ids - rank * width
+        head_local = head_valid & (head_local_ids >= 0) & (head_local_ids < width)
+        head_local_ids = head_local_ids.clamp(0, width - 1)
+        ids = torch.cat((token_ids, support_ids), dim=-1)
+        valid_ids = torch.cat((valid, head_valid), dim=-1)
+        vocab_width = width * (dist.get_world_size(group) if group is not None else 1)
+        # Include the row so equal token IDs at different positions stay distinct.
+        offsets = torch.arange(logits.size(0), device=logits.device).unsqueeze(-1) * vocab_width
+        unique_ids, inverse = torch.unique((ids + offsets)[valid_ids], return_inverse=True)
+        unique_rows = unique_ids // vocab_width
+        unique_local_ids = unique_ids % vocab_width - rank * width
+        unique_local = (unique_local_ids >= 0) & (unique_local_ids < width)
+        unique_logits = (
+            torch.where(unique_local, logits[unique_rows, unique_local_ids.clamp(0, width - 1)].to(dtype), 0.0)
+            / temperature
+        )
+        if group is not None and unique_logits.numel():
+            dist.all_reduce(unique_logits, group=group)
+        values = logits.new_zeros(ids.shape, dtype=dtype)
+        values[valid_ids] = unique_logits[inverse]
+        selected, head = values.split((token_ids.size(-1), support_ids.size(-1)), dim=-1)
         has_support = head_valid.any(-1, keepdim=True)
-        head = selected[:, 1:].masked_fill(~head_valid, -torch.inf)
+        head = head.masked_fill(~head_valid, -torch.inf)
         head = torch.where(has_support, head, 0.0)
-        logp = selected - torch.logsumexp(head, dim=-1, keepdim=True)
+        normalizer = torch.logsumexp(head, dim=-1, keepdim=True)
+        logp = selected - normalizer
         logp = torch.where(valid & has_support, logp, 0.0)
-        probabilities = torch.where(head_valid, logp[:, 1:].exp(), 0.0)
+        head_logp = head - normalizer
+        probabilities = torch.where(head_valid, head_logp.exp(), 0.0)
         entropy = logits.new_zeros(logits.size(0), dtype=dtype)
         if with_entropy:
-            entropy = -(probabilities * torch.where(probabilities > 0, logp[:, 1:], 0.0)).sum(-1)
+            entropy = -(probabilities * torch.where(probabilities > 0, head_logp, 0.0)).sum(-1)
         ctx.logits_shape = logits.shape
         ctx.temperature = temperature
         ctx.with_entropy = with_entropy
-        ctx.save_for_backward(probabilities, local_ids, local, valid & has_support, entropy)
+        ctx.save_for_backward(
+            probabilities, local_ids, local, valid & has_support, head_local_ids, head_local, entropy
+        )
         return logp, entropy
 
     @staticmethod
@@ -107,8 +139,8 @@ class _SupportLogProbs(torch.autograd.Function):
         ctx: Any,
         grad_output: torch.Tensor,
         grad_entropy: torch.Tensor,
-    ) -> tuple[torch.Tensor, None, None, None, None]:
-        probabilities, local_ids, local, valid, entropy = ctx.saved_tensors
+    ) -> tuple[torch.Tensor, None, None, None, None, None]:
+        probabilities, local_ids, local, valid, head_local_ids, head_local, entropy = ctx.saved_tensors
         grad = grad_output.masked_fill(~valid, 0.0)
         head_grad = probabilities * (-grad.sum(-1, keepdim=True))
         if ctx.with_entropy:
@@ -116,9 +148,9 @@ class _SupportLogProbs(torch.autograd.Function):
             head_grad -= grad_entropy.unsqueeze(-1) * probabilities * (logp + entropy.unsqueeze(-1))
         grad_logits = grad.new_zeros(ctx.logits_shape)
         grad_logits.scatter_add_(-1, local_ids, grad.masked_fill(~local, 0.0))
-        grad_logits.scatter_add_(-1, local_ids[:, 1:], head_grad.masked_fill(~local[:, 1:], 0.0))
+        grad_logits.scatter_add_(-1, head_local_ids, head_grad.masked_fill(~head_local, 0.0))
         grad_logits.div_(ctx.temperature)
-        return grad_logits, None, None, None, None
+        return grad_logits, None, None, None, None, None
 
 
 def selected_log_probs(
@@ -149,12 +181,14 @@ def selected_log_probs_and_entropy(
     temperature: float = 1.0,
     chunk_size: int = -1,
     with_entropy: bool = False,
-    sampling_support: bool = False,
+    support_ids: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Selected logprobs and optional entropy of the same unpadded distribution.
 
-    With sampling_support, column zero is the sampled token and remaining
-    columns are the complete support. Rows without candidates contribute zero.
+    ``support_ids=None`` normalizes over the true vocabulary. Otherwise, ``[T, S]``
+    support IDs define normalization and entropy independently of requested IDs.
+    Requested IDs may repeat; support IDs must be unique except for -1 padding.
+    Nonempty support rows must contain every requested non-padding ID. Empty rows return zeros.
     """
     size = dist.get_world_size(group) if group is not None else 1
     vocab_size = vocab_size if vocab_size is not None else logits.size(-1) * size
@@ -164,6 +198,11 @@ def selected_log_probs_and_entropy(
         raise ValueError("Expected logits [T, V/TP] and selected token IDs [T, K]")
     if ((token_ids < -1) | (token_ids >= vocab_size)).any():
         raise ValueError("Score-centering token ID is outside the model vocabulary")
+    if support_ids is not None:
+        if support_ids.ndim != 2 or logits.size(0) != support_ids.size(0):
+            raise ValueError("Expected support token IDs [T, S] with the same row count as logits")
+        if ((support_ids < -1) | (support_ids >= vocab_size)).any():
+            raise ValueError("Score-centering support token ID is outside the model vocabulary")
     dtype = torch.float64 if logits.dtype == torch.float64 else torch.float32
     if logits.size(0) == 0:
         # Match the non-empty dtype: an all-gather CP rank with no response rows
@@ -172,9 +211,10 @@ def selected_log_probs_and_entropy(
         return logits.sum(-1, keepdim=True).expand_as(token_ids), logits.sum(-1)
     chunk_size = chunk_size if chunk_size > 0 else logits.size(0)
     chunks = []
-    for chunk, ids in zip(logits.split(chunk_size), token_ids.split(chunk_size), strict=True):
-        if sampling_support:
-            chunks.append(_SupportLogProbs.apply(chunk, ids, group, temperature, with_entropy))
+    for i, (chunk, ids) in enumerate(zip(logits.split(chunk_size), token_ids.split(chunk_size), strict=True)):
+        if support_ids is not None:
+            support = support_ids[i * chunk_size : (i + 1) * chunk_size]
+            chunks.append(_SupportLogProbs.apply(chunk, ids, support, group, temperature, with_entropy))
         else:
             chunks.append(_SelectedLogProbs.apply(chunk.to(dtype) / temperature, ids, group, vocab_size, with_entropy))
     return torch.cat([chunk[0] for chunk in chunks]), torch.cat([chunk[1] for chunk in chunks])
