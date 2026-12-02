@@ -44,7 +44,8 @@ def test_invalid_importance_bounds_fail_clearly(mode: str, kwargs: dict[str, flo
 
 
 @pytest.mark.parametrize("mode", ["tis", "mis"])
-def test_nan_importance_ratio_fails_clearly(mode: str) -> None:
+@pytest.mark.parametrize("estimator", ["rollout_head_trainer_tail", "monte_carlo"])
+def test_nan_importance_ratio_fails_clearly(mode: str, estimator: str) -> None:
     with pytest.raises(ValueError, match="log-ratio contains NaN"):
         importance_weights(torch.tensor([float("nan")]), mode)
     with pytest.raises(ValueError, match="log-ratio contains NaN"):
@@ -57,12 +58,14 @@ def test_nan_importance_ratio_fails_clearly(mode: str) -> None:
                 head_mask=torch.tensor([[True]]),
                 advantages=torch.ones(1),
                 mode=mode,
+                estimator=estimator,
             ),
         )
 
 
 @pytest.mark.parametrize("mode", ["tis", "mis"])
-def test_zero_advantage_ignores_nan_importance_ratio(mode: str) -> None:
+@pytest.mark.parametrize("estimator", ["rollout_head_trainer_tail", "monte_carlo"])
+def test_zero_advantage_ignores_nan_importance_ratio(mode: str, estimator: str) -> None:
     loss, metrics = score_centering_loss(
         ScoreCenteringInputs(
             train_log_probs=torch.tensor([float("-inf")]),
@@ -72,6 +75,7 @@ def test_zero_advantage_ignores_nan_importance_ratio(mode: str) -> None:
             head_mask=torch.tensor([[True]]),
             advantages=torch.zeros(1),
             mode=mode,
+            estimator=estimator,
         ),
     )
     torch.testing.assert_close(loss, torch.zeros_like(loss))
@@ -79,7 +83,8 @@ def test_zero_advantage_ignores_nan_importance_ratio(mode: str) -> None:
 
 
 @pytest.mark.parametrize("mode", ["tis", "mis"])
-def test_zero_advantage_preserves_finite_importance_weight(mode: str) -> None:
+@pytest.mark.parametrize("estimator", ["rollout_head_trainer_tail", "monte_carlo"])
+def test_zero_advantage_preserves_finite_importance_weight(mode: str, estimator: str) -> None:
     _, metrics = score_centering_loss(
         ScoreCenteringInputs(
             train_log_probs=torch.tensor([-1.0]),
@@ -89,6 +94,7 @@ def test_zero_advantage_preserves_finite_importance_weight(mode: str) -> None:
             head_mask=torch.tensor([[True]]),
             advantages=torch.zeros(1),
             mode=mode,
+            estimator=estimator,
         ),
     )
     torch.testing.assert_close(metrics.importance_weight, torch.tensor([0.8]))
@@ -96,7 +102,8 @@ def test_zero_advantage_preserves_finite_importance_weight(mode: str) -> None:
 
 @pytest.mark.parametrize("mode", ["none", "tis", "mis"])
 @pytest.mark.parametrize("bad_side", ["train", "rollout"])
-def test_zero_advantage_ignores_nan_head_candidate(mode: str, bad_side: str) -> None:
+@pytest.mark.parametrize("estimator", ["rollout_head_trainer_tail", "monte_carlo"])
+def test_zero_advantage_ignores_nan_head_candidate(mode: str, bad_side: str, estimator: str) -> None:
     train_head = torch.tensor([[float("nan") if bad_side == "train" else -1.0, -1.5]])
     rollout_head = torch.tensor([[float("nan") if bad_side == "rollout" else -1.0, -1.5]])
     loss, metrics = score_centering_loss(
@@ -108,6 +115,7 @@ def test_zero_advantage_ignores_nan_head_candidate(mode: str, bad_side: str) -> 
             head_mask=torch.tensor([[True, True]]),
             advantages=torch.zeros(1),
             mode=mode,
+            estimator=estimator,
         ),
     )
     torch.testing.assert_close(loss, torch.zeros_like(loss))
@@ -131,7 +139,8 @@ def test_score_centering_loss_rejects_broadcastable_shapes(bad_index: int) -> No
 
 @pytest.mark.parametrize("mode", ["tis", "mis"])
 @pytest.mark.parametrize("nonfinite", ["sample", "head"])
-def test_zero_weight_negative_infinity_has_finite_loss_and_gradient(mode: str, nonfinite: str) -> None:
+@pytest.mark.parametrize("estimator", ["rollout_head_trainer_tail", "monte_carlo"])
+def test_zero_weight_negative_infinity_has_finite_loss_and_gradient(mode: str, nonfinite: str, estimator: str) -> None:
     sample = torch.tensor(
         [float("-inf") if nonfinite == "sample" else torch.log(torch.tensor(0.3)).item()],
         dtype=torch.float64,
@@ -151,6 +160,7 @@ def test_zero_weight_negative_infinity_has_finite_loss_and_gradient(mode: str, n
             head_mask=torch.tensor([[True]]),
             advantages=torch.ones(1, dtype=torch.float64),
             mode=mode,
+            estimator=estimator,
         ),
     )
     loss.sum().backward()
@@ -164,7 +174,8 @@ def test_zero_weight_negative_infinity_has_finite_loss_and_gradient(mode: str, n
 
 
 @pytest.mark.parametrize("mode", ["none", "tis", "mis"])
-def test_zero_advantage_skips_nonfinite_log_probabilities(mode: str) -> None:
+@pytest.mark.parametrize("estimator", ["rollout_head_trainer_tail", "monte_carlo"])
+def test_zero_advantage_skips_nonfinite_log_probabilities(mode: str, estimator: str) -> None:
     loss, _ = score_centering_loss(
         ScoreCenteringInputs(
             train_log_probs=torch.tensor([float("-inf")]),
@@ -174,6 +185,7 @@ def test_zero_advantage_skips_nonfinite_log_probabilities(mode: str) -> None:
             head_mask=torch.tensor([[True]]),
             advantages=torch.zeros(1),
             mode=mode,
+            estimator=estimator,
         ),
     )
     torch.testing.assert_close(loss, torch.zeros_like(loss))
@@ -267,6 +279,89 @@ def test_full_distribution_has_zero_constant_reward_gradient(mode: str) -> None:
     )
     gradient = torch.autograd.grad((q * loss).sum(), logits)[0]
     torch.testing.assert_close(gradient, torch.zeros_like(gradient), atol=1e-12, rtol=0)
+
+
+@pytest.mark.parametrize("mode", ["none", "tis", "mis"])
+@pytest.mark.parametrize("with_support", [False, True])
+def test_monte_carlo_matches_exact_sampler_expectation(mode: str, with_support: bool) -> None:
+    logits = torch.tensor([math.log(0.6), math.log(0.3), math.log(0.1)], dtype=torch.float64)
+    allowed = torch.arange(3)
+    if with_support:
+        logits = torch.tensor([math.log(0.6), 4.0, math.log(0.3), math.log(0.1)], dtype=torch.float64)
+        allowed = torch.tensor([0, 2, 3])
+    logits.requires_grad_()
+    q = torch.tensor([0.1, 0.2, 0.7], dtype=torch.float64)
+    pairs = torch.cartesian_prod(torch.arange(3), torch.arange(3))
+    rows = pairs.size(0)
+    ids = torch.cat((allowed[0].expand(rows, 1), allowed[pairs], torch.full((rows, 1), -1)), dim=-1)
+    selected, _ = selected_log_probs_and_entropy(
+        logits.expand(rows, -1),
+        ids,
+        temperature=0.7,
+        support_ids=allowed.expand(rows, -1) if with_support else None,
+    )
+    rollout_samples = torch.cat((q[pairs].log(), torch.full((rows, 1), torch.nan)), dim=-1).requires_grad_()
+    rollout_response = q[0].log().repeat(rows).requires_grad_()
+    advantages = torch.full((rows,), 1.7, dtype=torch.float64, requires_grad=True)
+    loss, metrics = score_centering_loss(
+        ScoreCenteringInputs(
+            train_log_probs=selected[:, 0],
+            train_head_log_probs=selected[:, 1:],
+            rollout_log_probs=rollout_response,
+            rollout_head_log_probs=rollout_samples,
+            head_mask=ids[:, 1:] >= 0,
+            advantages=advantages,
+            mode=mode,
+            estimator="monte_carlo",
+        )
+    )
+
+    reference_logits = logits.detach().clone().requires_grad_()
+    logp = (reference_logits[allowed] / 0.7).log_softmax(-1)
+    ratio = logp.detach().exp() / q
+    if mode == "none":
+        weights = torch.ones_like(ratio)
+    elif mode == "tis":
+        weights = ratio.clamp_max(2)
+    else:
+        weights = torch.where((ratio >= 0.5) & (ratio <= 5), ratio, 0.0)
+    expected_correction = (weights[pairs] * logp[pairs]).mean(-1)
+    torch.testing.assert_close(loss, -1.7 * (weights[0] * logp[0] - expected_correction))
+    torch.testing.assert_close(metrics.correction, expected_correction.detach())
+    torch.testing.assert_close(metrics.importance_weight, weights[0].expand(rows))
+    assert metrics.train_head_mass is None and metrics.rollout_head_mass is None and metrics.tail_ratio is None
+    assert list(metrics.as_log_dict()) == ["sc_correction", "sc_importance_weight"]
+    assert all(not value.requires_grad for value in metrics.as_log_dict().values())
+
+    # Enumerate every independent pair instead of relying on a random convergence test.
+    (q[pairs].prod(-1) * loss).sum().backward()
+    reference = -1.7 * (weights[0] * logp[0] - (q * weights * logp).sum())
+    expected_grad = torch.autograd.grad(reference, reference_logits)[0]
+    torch.testing.assert_close(logits.grad, expected_grad, atol=1e-12, rtol=1e-12)
+    assert rollout_samples.grad is None and rollout_response.grad is None and advantages.grad is None
+
+
+@pytest.mark.parametrize("estimator,advantage", [("unknown", 1.0), ("monte_carlo", 1.0), ("monte_carlo", 0.0)])
+def test_estimator_validation_and_empty_mc_rows(estimator: str, advantage: float) -> None:
+    values = dict(
+        train_log_probs=torch.tensor([-0.7], requires_grad=True),
+        train_head_log_probs=torch.empty(1, 0),
+        rollout_log_probs=torch.tensor([-1.0]),
+        rollout_head_log_probs=torch.empty(1, 0),
+        head_mask=torch.empty(1, 0, dtype=torch.bool),
+        advantages=torch.tensor([advantage]),
+        estimator=estimator,
+    )
+    if advantage != 0:
+        message = "Unknown score-centering estimator" if estimator == "unknown" else "at least one sample"
+        with pytest.raises(ValueError, match=message):
+            score_centering_loss(ScoreCenteringInputs(**values))
+    else:
+        loss, metrics = score_centering_loss(ScoreCenteringInputs(**values))
+        loss.sum().backward()
+        torch.testing.assert_close(loss, torch.zeros_like(loss))
+        torch.testing.assert_close(metrics.correction, torch.zeros_like(loss))
+        torch.testing.assert_close(values["train_log_probs"].grad, torch.zeros_like(loss))
 
 
 def test_matched_policies_have_no_correction() -> None:
