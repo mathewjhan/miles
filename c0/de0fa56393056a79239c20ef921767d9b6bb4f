@@ -1,0 +1,40 @@
+miles/backends/training_utils/loss/hub/score_centering/selected_log_probs.py
+  s_09e20f2a991141::t_4fe2b31e0a22fa 190-191
+  s_09e20f2a991141::t_79f8bb00036e4b 77,84,122,132,134,142,153,184,188-189,215
+  s_09e20f2a991141::t_a8f2be85729af2 109-112
+  s_09e20f2a991141::t_29f84e341c7691 39-45,48-51
+  s_09e20f2a991141::t_e74b8721587194 96-99,119,121,124-125,128,133,143,151,201-205,214,216-217
+  s_09e20f2a991141::t_7759acbc356280 100-108,113-117
+tests/fast/backends/training_utils/test_score_centering.py
+  s_09e20f2a991141::t_13634ee7de4f9c 374-377
+  s_09e20f2a991141::t_d7b323a3b0805f 386,388,392-396
+tests/fast/backends/training_utils/test_score_centering_support.py
+  s_09e20f2a991141::t_e74b8721587194 82
+  s_09e20f2a991141::t_d7b323a3b0805f 13-21,23-24,36,42,61,64,66,68-69,72-81,83
+  s_09e20f2a991141::t_7759acbc356280 62-63,67
+tests/fast/backends/training_utils/test_score_centering_distributed.py
+  s_09e20f2a991141::t_13634ee7de4f9c 72-77
+  s_09e20f2a991141::t_7759acbc356280 7,61-71
+  s_09e20f2a991141::t_d7b323a3b0805f 50,56-60,78-87,268-269
+miles/backends/training_utils/loss/hub/score_centering_loss.py
+  s_09e20f2a991141::t_ab1a96b385d825 21-29,31,33,38-39,95,107,114,131-133
+  s_09e20f2a991141::t_e74b8721587194 96-97,108-113,115-130,162
+tests/fast/backends/training_utils/test_score_centering_kl.py
+  s_09e20f2a991141::t_8aee8b09ecf329 1,7,9,12,15-28,35-80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c0de0fa56393056a79239c20ef921767d9b6bb4f",
+  "prompts": {},
+  "sessions": {
+    "s_09e20f2a991141": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20f44-6fcc-7542-9276-dbb345c280de",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Mathew Han <mathewjhan@gmail.com>"
+    }
+  }
+}
