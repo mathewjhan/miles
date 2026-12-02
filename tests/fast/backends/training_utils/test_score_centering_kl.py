@@ -1,39 +1,83 @@
-"""Regression coverage for reference KL and finite score-centering gradients."""
+"""Requested-token scoring, reference KL, and finite score-centering gradients."""
 
 from argparse import Namespace
-from types import SimpleNamespace
 
 import pytest
 import torch
+from tests.fast.fixtures.score_centering_fixtures import _args
 
+from miles.backends.training_utils import parallel
 from miles.backends.training_utils.loss.hub import score_centering_loss as loss_module
 from miles.backends.training_utils.loss.hub.score_centering_loss import _regularization
+from miles.backends.training_utils.parallel import GroupInfo, ParallelState
 
 
-def test_candidate_collection_retains_full_vocabulary_kl_scores(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def single_rank(monkeypatch: pytest.MonkeyPatch) -> None:
+    singleton = GroupInfo(rank=0, size=1, group=None)
+    monkeypatch.setattr(
+        parallel,
+        "_parallel_state",
+        ParallelState(
+            **{name: singleton for name in ("intra_dp", "intra_dp_cp", "cp", "tp", "pp", "ep", "etp", "indep_dp")}
+        ),
+    )
+
+
+@pytest.mark.parametrize("with_support", [False, True])
+def test_candidate_scoring_preserves_requested_layout(single_rank: None, with_support: bool) -> None:
     logits = torch.tensor([[0.2, -0.3, 0.8, 0.4, 10.0]], requires_grad=True)
     args = Namespace(
-        use_kl_loss=True,
-        entropy_coef=0,
-        observe_training_entropy=False,
-        use_sampling_support_replay=True,
         train_backend="megatron",
         backend=Namespace(vocab_size=4),
         rollout_temperature=0.7,
-        log_probs_chunk_size=2,
-        allgather_cp=False,
     )
-    parallel = SimpleNamespace(tp=SimpleNamespace(size=1, group=None), cp=SimpleNamespace(size=1))
-    monkeypatch.setattr(loss_module, "get_parallel_state", lambda: parallel)
-    # the sampled token 2, then the rollout's candidates [2, 3] and one padding slot
-    ids = torch.tensor([[2, 2, 3, -1]])
-    probabilities = loss_module.score_candidates(args, logits, ids, chunk_size=args.log_probs_chunk_size)
-    full = (logits[:, :4] / 0.7).log_softmax(-1)[:, 2]
-    support = (logits[:, [2, 3]] / 0.7).log_softmax(-1)[:, 0]
-    torch.testing.assert_close(probabilities["kl_log_probs"], full)
-    torch.testing.assert_close(probabilities["selected"][:, 0], support)
-    actual = torch.autograd.grad(probabilities["kl_log_probs"].sum(), logits, retain_graph=True)[0]
-    torch.testing.assert_close(actual, torch.autograd.grad(full.sum(), logits)[0])
+    ids = torch.tensor([[3, -1, 2, 3]])
+    support_ids = torch.tensor([[1, 2, 3]]) if with_support else None
+    selected, entropy = loss_module.score_candidates(
+        args, logits, token_ids=ids, support_ids=support_ids, chunk_size=2, with_entropy=True
+    )
+    allowed = torch.tensor([[not with_support, True, True, True]])
+    logp = (logits[:, :4] / 0.7).masked_fill(~allowed, -torch.inf).log_softmax(-1)
+    expected = logp.gather(-1, ids.clamp_min(0)).masked_fill(ids < 0, 0)
+    expected_entropy = -(logp.exp() * logp.masked_fill(~allowed, 0)).sum(-1)
+    torch.testing.assert_close(selected, expected)
+    torch.testing.assert_close(entropy, expected_entropy)
+    weights = torch.tensor([[0.3, 0.0, -0.5, 1.1]])
+    actual = torch.autograd.grad((selected * weights).sum() + 0.2 * entropy.sum(), logits, retain_graph=True)[0]
+    reference = torch.autograd.grad((expected * weights).sum() + 0.2 * expected_entropy.sum(), logits)[0]
+    torch.testing.assert_close(actual, reference)
+
+
+@pytest.mark.parametrize("replay", [False, True])
+def test_loss_retains_full_vocabulary_kl_scores(single_rank: None, replay: bool) -> None:
+    args = _args(
+        vocab_size=4,
+        use_kl_loss=True,
+        use_sampling_support_replay=replay,
+        use_unbiased_kl=False,
+        kl_loss_type="k2",
+        kl_loss_coef=0.1,
+    )
+    logits = torch.tensor([[[0.2, -0.3, 0.8, 0.4, 10.0], [0.0] * 5]], requires_grad=True)
+    batch = dict(
+        total_lengths=[2],
+        response_lengths=[1],
+        unconcat_tokens=[torch.tensor([0, 2])],
+        loss_masks=[torch.ones(1)],
+        rollout_topk_token_ids=[torch.tensor([[3, 2, -1]])],
+        rollout_topk_log_probs=[torch.tensor([[0.4, 0.6, 0.0]]).log()],
+        rollout_log_probs=[torch.tensor([0.6]).log()],
+        advantages=[torch.zeros(1)],
+        ref_log_probs=[torch.tensor([-1.7])],
+    )
+    loss, metrics = loss_module.score_centering_loss_function(args, batch, logits, torch.mean)
+    full = (logits[0, 0, :4] / 0.7).log_softmax(-1)[2]
+    expected_kl = (full + 1.7).square() / 2
+    torch.testing.assert_close(metrics["kl_loss"], expected_kl.detach())
+    torch.testing.assert_close(loss, 0.1 * expected_kl)
+    actual = torch.autograd.grad(loss, logits, retain_graph=True)[0]
+    torch.testing.assert_close(actual, torch.autograd.grad(0.1 * expected_kl, logits)[0])
 
 
 @pytest.mark.parametrize("kind", ["k1", "k2", "k3", "low_var_kl"])
