@@ -4,9 +4,14 @@ from copy import deepcopy
 
 import numpy as np
 import pytest
-from tests.fast.fixtures.score_centering_fixtures import _args, _flat_output_top_logprobs, _turn
+from tests.fast.fixtures.args_fixtures import parse_fsdp_test_config
+from tests.fast.fixtures.score_centering_fixtures import _args, _flat_output_top_logprobs, _mc_meta, _turn
 
 from miles.ray.rollout.train_data_conversion import convert_samples_to_train_data
+from miles.rollout.generate_utils.distribution_samples import (
+    append_distribution_samples,
+    configure_distribution_samples_request,
+)
 from miles.rollout.generate_utils.rollout_topk_logprobs import (
     append_rollout_topk_logprobs,
     configure_rollout_topk_logprobs_request,
@@ -297,3 +302,103 @@ def test_missing_declared_compatibility_field_is_rejected(field: str) -> None:
     delattr(args, field)
     with pytest.raises(AttributeError, match=field):
         validate_score_centering_args(args)
+
+
+@pytest.mark.parametrize("openai", [False, True])
+def test_mc_request_has_independent_sample_count(openai: bool) -> None:
+    args = _args(
+        score_centering_estimator="monte_carlo",
+        score_centering_mc_samples=3,
+        rollout_top_logprobs_num=0,
+        rollout_top_k=128,
+    )
+    validate_score_centering_args(args)
+    sampling = {"top_k": 128, "temperature": 0.7}
+    request = dict(sampling) if openai else {"sampling_params": sampling}
+    request.update(top_logprobs=9, sampling_logprobs_mode="support")
+    configure_distribution_samples_request(args, request, openai=openai)
+    assert request["sampling_distribution_samples"] == 3
+    assert request["sampling_logprobs_mode"] == "selected" and "top_logprobs" not in request
+    request["sampling_distribution_samples"] = 2
+    with pytest.raises(ValueError, match="must match"):
+        configure_distribution_samples_request(args, request, openai=openai)
+
+
+@pytest.mark.parametrize(
+    "overrides,match",
+    [
+        ({"score_centering_mc_samples": 0}, "positive"),
+        ({"score_centering_mc_samples": -1}, "positive"),
+        ({"rollout_top_logprobs_num": 3}, "set --rollout-top-logprobs-num to 0"),
+        ({"loss_type": "policy_loss"}, "--loss-type score_centering"),
+        ({"score_centering_estimator": "rollout_head_trainer_tail"}, "requires --score-centering-estimator"),
+        ({"score_centering_estimator": "invalid"}, "Unknown"),
+    ],
+)
+def test_mc_invalid_configuration(overrides, match):
+    args = _args(
+        **(
+            dict(score_centering_estimator="monte_carlo", score_centering_mc_samples=3, rollout_top_logprobs_num=0)
+            | overrides
+        )
+    )
+    with pytest.raises(ValueError, match=match):
+        validate_score_centering_args(args)
+
+
+@pytest.mark.parametrize("filtered", [False, True])
+def test_mc_launch_flags_reach_request(filtered):
+    args = parse_fsdp_test_config(
+        "--loss-type",
+        "score_centering",
+        "--score-centering-estimator",
+        "monte_carlo",
+        "--score-centering-mc-samples",
+        "3",
+        "--score-centering-is",
+        "tis",
+        "--rollout-top-k",
+        "128" if filtered else "-1",
+    )
+    assert args.use_sampling_support_replay is filtered
+    assert args.rollout_sampling_logprobs_mode == "selected"
+    request = {"sampling_params": {"top_k": args.rollout_top_k}}
+    configure_distribution_samples_request(args, request)
+    assert request["sampling_distribution_samples"] == 3
+
+
+@pytest.mark.parametrize("mutation", ["missing", "width", "rows", "dtype", "negative_id", "nan"])
+def test_mc_rejects_incomplete_sampler_response(mutation):
+    meta = {"output_token_logprobs": [(-1, 2, None)], **_mc_meta([[2, 2, 3]], [[0.5, 0.5, 0.25]])}
+    payload = meta["output_sampling_distribution_samples"]
+    if mutation == "missing":
+        del meta["output_sampling_distribution_samples"]
+    elif mutation == "width":
+        payload["shape"] = [1, 2]
+    elif mutation == "rows":
+        payload["shape"] = [2, 3]
+    elif mutation == "dtype":
+        payload["token_ids_dtype"] = "int64"
+    elif mutation == "negative_id":
+        meta.update(_mc_meta([[-1, 2, 3]], [[0.5, 0.5, 0.25]]))
+    else:
+        meta.update(_mc_meta([[2, 2, 3]], [[np.nan, 0.5, 0.25]]))
+    with pytest.raises(ValueError):
+        append_distribution_samples(Sample(), meta, 3)
+
+
+def test_mc_tool_padding_and_retry():
+    from tests.fast.fixtures.score_centering_fixtures import _Tokenizer
+
+    from miles.rollout.generate_utils.tool_call_utils import append_observation_tokens
+
+    sample = Sample(tokens=[0, 2], response_length=1, rollout_log_probs=[-1], loss_mask=[1])
+    append_distribution_samples(
+        sample, {"output_token_logprobs": [(-1, 2, None)], **_mc_meta([[3, 3, 3]], [[0.2] * 3])}, 3
+    )
+    append_observation_tokens(sample, [6], tokenizer=_Tokenizer())
+    sample.validate()
+    np.testing.assert_array_equal(sample.rollout_mc_token_ids, [[3, 3, 3], [-1, -1, -1]])
+    assert np.isneginf(sample.rollout_mc_log_probs[1]).all()
+    sample.reset_for_retry()
+    assert sample.rollout_mc_token_ids is None and sample.rollout_mc_log_probs is None

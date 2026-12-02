@@ -41,6 +41,8 @@ def _args(**overrides: object) -> Namespace:
         opd_log_prob_top_k=0,
         opd_top_k_strategy="only-student",
         score_centering_is="none",
+        score_centering_estimator="rollout_head_trainer_tail",
+        score_centering_mc_samples=0,
         score_centering_tis_clip=2.0,
         score_centering_mis_low=0.5,
         score_centering_mis_high=5.0,
@@ -135,3 +137,17 @@ def _flat_sampling_mask(supports: list[list[int]], logprobs: list) -> dict:
         fields[f"{key}_b64"] = pybase64.b64encode(np.asarray(values, dtype=dtype).tobytes()).decode("ascii")
         fields[f"{key}_b64_dtype"] = np.dtype(dtype).name
     return fields
+
+
+def _mc_meta(ids: list[list[int]], probabilities: list[list[float]]) -> dict:
+    tokens = np.asarray(ids, dtype="<i4")
+    logps = np.log(np.asarray(probabilities, dtype="<f4"))
+    return {
+        "output_sampling_distribution_samples": {
+            "shape": list(tokens.shape),
+            "token_ids_dtype": "int32",
+            "token_ids_b64": pybase64.b64encode(tokens.tobytes()).decode("ascii"),
+            "log_probs_dtype": "float32",
+            "log_probs_b64": pybase64.b64encode(logps.tobytes()).decode("ascii"),
+        }
+    }

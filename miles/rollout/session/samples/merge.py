@@ -14,6 +14,7 @@ from dataclasses import replace
 import numpy as np
 
 from miles.ray.rollout.debug_data import records_conversations
+from miles.rollout.generate_utils.distribution_samples import append_distribution_samples
 from miles.rollout.generate_utils.generate_endpoint_utils import (
     get_indexer_topk_from_response,
     get_routed_experts_from_response,
@@ -157,6 +158,8 @@ def _compute_sample_from_openai_record(
     sample.response = tokenizer.decode(output_token_ids)
     sample.response_length = len(output_token_ids)
     sample.loss_mask = [1] * len(output_token_ids)
+    if not evaluation and (k := record.request.get("sampling_distribution_samples")):
+        append_distribution_samples(sample, choice["meta_info"], k)
     # With the output store, the trainer builds support-mode candidates from the stored mask.
     if not evaluation and (
         record.request.get("top_logprobs") or (sampling_logprobs_mode == "support" and not via_store)

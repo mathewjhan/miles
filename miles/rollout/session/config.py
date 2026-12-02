@@ -41,6 +41,7 @@ class SessionServerConfig(FrozenStrictBaseModel):
     session_sample_picker_path: str | None
     session_sample_postprocessor_path: str | None
     rollout_top_logprobs_num: int
+    score_centering_mc_samples: int
     rollout_sampling_logprobs_mode: str
     rollout_temperature: float
     # The run's output store with --use-output-store, else None; the server resolves its own local_hostname.
@@ -82,6 +83,7 @@ def compute_session_server_config(
         session_sample_picker_path=args.session_sample_picker_path,
         session_sample_postprocessor_path=args.session_sample_postprocessor_path,
         rollout_top_logprobs_num=args.rollout_top_logprobs_num,
+        score_centering_mc_samples=args.score_centering_mc_samples,
         rollout_sampling_logprobs_mode=args.rollout_sampling_logprobs_mode,
         rollout_temperature=getattr(
             args, "rollout_temperature", 1.0

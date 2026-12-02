@@ -269,6 +269,7 @@ def _score_centering_args(**overrides):
     defaults = dict(
         loss_type="score_centering",
         score_centering_is="none",
+        score_centering_estimator="rollout_head_trainer_tail",
         score_centering_tis_clip=2.0,
         score_centering_mis_low=0.5,
         score_centering_mis_high=5.0,
@@ -311,12 +312,33 @@ def _score_centering_batch(inputs: dict) -> dict:
         dict(calculate_per_token_loss=True),
         dict(rollout_temperature=0.7),
         dict(log_probs_chunk_size=-1),
+        dict(score_centering_estimator="monte_carlo", score_centering_is="tis"),
     ],
-    ids=["none", "tis", "mis", "entropy", "observe-entropy", "kl", "unbiased-kl", "per-token", "temp", "unchunked"],
+    ids=[
+        "none",
+        "tis",
+        "mis",
+        "entropy",
+        "observe-entropy",
+        "kl",
+        "unbiased-kl",
+        "per-token",
+        "temp",
+        "unchunked",
+        "mc",
+    ],
 )
 def test_score_centering_loss_matches(monkeypatch, overrides):
     args = _score_centering_args(**overrides)
-    _assert_both_layouts_match(monkeypatch, score_centering_loss_function, args, _inputs(args), _score_centering_batch)
+
+    def batch_of(inputs):
+        batch = _score_centering_batch(inputs)
+        if args.score_centering_estimator == "monte_carlo":
+            batch["rollout_mc_token_ids"] = [ids[:, [0, 0, 1]] for ids in batch.pop("rollout_topk_token_ids")]
+            batch["rollout_mc_log_probs"] = [logps[:, [0, 0, 1]] for logps in batch.pop("rollout_topk_log_probs")]
+        return batch
+
+    _assert_both_layouts_match(monkeypatch, score_centering_loss_function, args, _inputs(args), batch_of)
 
 
 def test_score_centering_loss_matches_with_an_empty_response(monkeypatch):

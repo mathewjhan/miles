@@ -84,7 +84,17 @@ def test_true_on_policy_top_k_check_fails_when_the_actor_skipped_it(monkeypatch)
         _log_true_on_policy_rollout(monkeypatch, rollout_top_logprobs_num=128)
 
 
-def test_sampling_mask_csr_payload_is_not_averaged_as_a_metric(monkeypatch):
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"rollout_sampling_mask_ids": [[1, 7]], "rollout_sampling_mask_offsets": [[0, 2]]},
+        {
+            "rollout_mc_token_ids": [torch.tensor([[1, 1, 7]])],
+            "rollout_mc_log_probs": [torch.tensor([[-0.5, -0.5, -1.0]])],
+        },
+    ],
+)
+def test_sampling_payload_is_not_averaged_as_a_metric(monkeypatch, payload):
     captured = {}
     parallel_state = SimpleNamespace(
         tp=SimpleNamespace(rank=0),
@@ -103,8 +113,7 @@ def test_sampling_mask_csr_payload_is_not_averaged_as_a_metric(monkeypatch):
         "total_lengths": [2],
         "response_lengths": [1],
         "loss_masks": [torch.tensor([1], dtype=torch.int32)],
-        "rollout_sampling_mask_ids": [[1, 7]],
-        "rollout_sampling_mask_offsets": [[0, 2]],
+        **payload,
     }
 
     log_utils.log_rollout_data(
@@ -120,5 +129,4 @@ def test_sampling_mask_csr_payload_is_not_averaged_as_a_metric(monkeypatch):
         rollout_data,
     )
 
-    assert "rollout_sampling_mask_ids" not in captured["log_dict"]
-    assert "rollout_sampling_mask_offsets" not in captured["log_dict"]
+    assert not payload.keys() & captured["log_dict"].keys()

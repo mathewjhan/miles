@@ -37,6 +37,7 @@ _ARGS_TO_CONFIG_FIELD = {
     "session_sample_picker_path": "session_sample_picker_path",
     "session_sample_postprocessor_path": "session_sample_postprocessor_path",
     "rollout_top_logprobs_num": "rollout_top_logprobs_num",
+    "score_centering_mc_samples": "score_centering_mc_samples",
     "rollout_sampling_logprobs_mode": "rollout_sampling_logprobs_mode",
     "rollout_temperature": "rollout_temperature",
 }
@@ -72,6 +73,7 @@ _DISTINCT_ARGS_VALUES = dict(
     session_sample_picker_path="fake.picker",
     session_sample_postprocessor_path="fake.postprocessor",
     rollout_top_logprobs_num=32,
+    score_centering_mc_samples=7,
     rollout_sampling_logprobs_mode="support",
     rollout_temperature=0.7,
     use_output_store=False,
@@ -211,6 +213,7 @@ _COMPLETE_CONFIG_KWARGS = dict(
     session_sample_picker_path=None,
     session_sample_postprocessor_path=None,
     rollout_top_logprobs_num=0,
+    score_centering_mc_samples=0,
     rollout_sampling_logprobs_mode="selected",
     rollout_temperature=1.0,
     output_store_backend_config=None,

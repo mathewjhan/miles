@@ -90,6 +90,16 @@ def rollout(seed: int):
         # The trainer's TrainerConfig keeps the indexer stream count under backend.
         backend=SimpleNamespace(rollout_indexer_topk_num_streams=None),
     )
+    if seed % 6 == 0:
+        args.score_centering_mc_samples = 3
+        args.score_centering_estimator = "monte_carlo"
+        args.loss_type = "score_centering"
+        for sample in (*inline, *store):
+            response = np.asarray(sample.tokens[len(sample.tokens) - sample.response_length :], dtype=np.int32)
+            active = np.asarray(sample.loss_mask, dtype=bool)
+            sample.rollout_mc_token_ids = np.repeat(np.where(active, response, -1)[:, None], 3, axis=1)
+            logps = np.where(active, np.asarray(sample.rollout_log_probs, dtype=np.float32), -np.inf)
+            sample.rollout_mc_log_probs = np.repeat(logps[:, None], 3, axis=1)
     return args, inline, store, objects, mode
 
 

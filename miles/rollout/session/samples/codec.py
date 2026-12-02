@@ -40,6 +40,8 @@ SAMPLES_VALUE_SPEC: dict[str, ValueSpec] = {
     "rollout_log_probs": ValueSpec("tensor_list", np.dtype(np.float64)),
     "rollout_topk_token_ids": ValueSpec("tensor", np.dtype(np.int32), strict=True),
     "rollout_topk_log_probs": ValueSpec("tensor", np.dtype(np.float32), strict=True),
+    "rollout_mc_token_ids": ValueSpec("tensor", np.dtype(np.int32), strict=True),
+    "rollout_mc_log_probs": ValueSpec("tensor", np.dtype(np.float32), strict=True),
     "rollout_sampling_mask": ValueSpec("sampling_mask"),
     "rollout_routed_experts": ValueSpec("tensor", np.dtype(np.int32), strict=True),
     "rollout_indexer_topk": ValueSpec("tensor", np.dtype(np.int32), strict=True),
@@ -73,6 +75,7 @@ assert _TENSOR_FIELDS <= set(COMPUTED_FIELDS + ROLLOUT_SAMPLING_MASK_FIELDS)
 _SAMPLES_META_KEY = "_samples_meta"
 _OPD_STUDENT_TOP_LOGPROBS_KEY = "opd_student_top_logprobs"
 _ROLLOUT_TOPK_LOGPROBS_FIELDS = ("rollout_topk_token_ids", "rollout_topk_log_probs")
+_ROLLOUT_MC_FIELDS = ("rollout_mc_token_ids", "rollout_mc_log_probs")
 
 
 @dataclasses.dataclass
@@ -167,7 +170,7 @@ def encode_samples(
                 continue
             if value is None:
                 # Preserve the existing wire format when rollout top-k logprobs collection is disabled.
-                if field in _ROLLOUT_TOPK_LOGPROBS_FIELDS:
+                if field in (*_ROLLOUT_TOPK_LOGPROBS_FIELDS, *_ROLLOUT_MC_FIELDS):
                     continue
                 nulls.append(field)
                 continue
@@ -254,7 +257,10 @@ def decode_samples_and_merge_input_sample(
             if field in nulls:
                 setattr(sample, field, copy(spec.null))
                 continue
-            if field in _ROLLOUT_TOPK_LOGPROBS_FIELDS and f"{field}.{sample_index}" not in tensors:
+            if (
+                field in (*_ROLLOUT_TOPK_LOGPROBS_FIELDS, *_ROLLOUT_MC_FIELDS)
+                and f"{field}.{sample_index}" not in tensors
+            ):
                 # Older producers have no candidate fields; training validates
                 # their presence when the new loss is actually selected.
                 setattr(sample, field, None)

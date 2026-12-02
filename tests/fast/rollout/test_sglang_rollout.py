@@ -17,6 +17,7 @@ def _make_generate_args() -> Namespace:
         sglang_router_ip="router",
         sglang_router_port=30000,
         rollout_top_logprobs_num=0,
+        score_centering_mc_samples=0,
     )
     return resolve_parse_boundary_configs(Namespace(**values))
 

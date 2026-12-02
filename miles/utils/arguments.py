@@ -1292,7 +1292,11 @@ def miles_validate_args(args):
     if args.rollout_top_k != -1 and args.rollout_top_k < 1:
         raise ValueError(f"--rollout-top-k must be -1 or at least 1, got {args.rollout_top_k}")
     args.use_sampling_support_replay = args.rollout_top_p < 1.0 or args.rollout_top_k > 0
-    args.rollout_sampling_logprobs_mode = "support" if args.use_sampling_support_replay else "selected"
+    args.rollout_sampling_logprobs_mode = (
+        "support"
+        if args.use_sampling_support_replay and args.score_centering_estimator != "monte_carlo"
+        else "selected"
+    )
     if args.use_sampling_support_replay:
         if args.rollout_top_k == -1:
             raise ValueError(
@@ -2179,6 +2183,7 @@ def validate_compile_warmup(args) -> None:
             ("--enable-sample-ownership-checker", args.enable_sample_ownership_checker),
             ("--use-dynamic-global-batch-size", args.use_dynamic_global_batch_size),
             ("--rollout-top-logprobs-num", args.rollout_top_logprobs_num > 0),
+            ("--score-centering-mc-samples", args.score_centering_mc_samples > 0),
             ("--rollout-top-p below 1 or a positive --rollout-top-k", args.use_sampling_support_replay),
             (
                 "--custom-convert-samples-to-train-data-path",

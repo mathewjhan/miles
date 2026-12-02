@@ -75,7 +75,7 @@ _UNSUPPORTED_FEATURES: dict[str, Callable[[Namespace], bool]] = {
 }
 
 # fn(chunk logits [n, V], targets [n], per-row side input [n, ...] or None) -> named per-row results
-RowFn = Callable[[torch.Tensor, torch.Tensor, torch.Tensor | None], dict[str, torch.Tensor]]
+RowFn = Callable[..., dict[str, torch.Tensor]]
 # side(sample index, positions of its rows in the response [n]) -> host values for those rows [n, ...]
 SideFn = Callable[[int, torch.Tensor], torch.Tensor]
 
@@ -120,9 +120,9 @@ class ResponseLayout(Protocol):
         """Log-probs (and entropy) of the response tokens, on the rows."""
 
     def map_logit_rows(
-        self, logits: torch.Tensor, fn: RowFn, side: SideFn | None = None, *, side_fill: float = 0
+        self, logits: torch.Tensor, fn: RowFn, side: SideFn | None = None, *, side_fill: float = 0, **sides: SideFn
     ) -> dict[str, torch.Tensor]:
-        """`fn(logits, targets, side rows)` over the response rows; results on the rows.
+        """`fn(logits, targets, side rows, **named side rows)` over the response rows; results on the rows.
 
         `PackedSlices` calls it once per response, `PaddedRows` once on all rows (`chunk_size` bounds the
         work `fn` does at a time). `side_fill` fills the side input of rows outside any response.
@@ -255,7 +255,7 @@ class PackedSlices:
         entropy = torch.cat(result["entropy"], dim=0) if with_entropy else None
         return torch.cat(result["log_probs"], dim=0), entropy
 
-    def map_logit_rows(self, logits, fn, side=None, *, side_fill=0):
+    def map_logit_rows(self, logits, fn, side=None, *, side_fill=0, **sides):
         args, batch = self.args, self.batch
         results: dict[str, list[torch.Tensor]] = {}
         chunks = _iter_response_chunks(
@@ -265,11 +265,13 @@ class PackedSlices:
             total_lengths=batch["total_lengths"],
             response_lengths=batch["response_lengths"],
             max_seq_lens=batch.get("max_seq_lens"),
-            include_response_indices=side is not None,
+            include_response_indices=side is not None or bool(sides),
         )
         for i, (chunk, tokens, positions) in enumerate(chunks):
-            extra = None if side is None else side(i, torch.as_tensor(list(positions), dtype=torch.long))
-            for key, value in fn(chunk, tokens, None if extra is None else extra.to(logits.device)).items():
+            indices = torch.as_tensor(list(positions), dtype=torch.long) if side is not None or sides else None
+            extra = None if side is None else side(i, indices).to(logits.device)
+            named = {name: values(i, indices).to(logits.device) for name, values in sides.items()}
+            for key, value in fn(chunk, tokens, extra, **named).items():
                 results.setdefault(key, []).append(value)
         if args.allgather_cp and get_parallel_state().cp.size > 1:
             allgather_cp_redistribute(
@@ -435,9 +437,10 @@ class PaddedRows:
         )
         return log_probs.squeeze(-1), entropy
 
-    def map_logit_rows(self, logits, fn, side=None, *, side_fill=0):
+    def map_logit_rows(self, logits, fn, side=None, *, side_fill=0, **sides):
         extra = None if side is None else self.rows_at_positions(side, fill=side_fill)
-        return fn(logits.squeeze(0), self._targets, extra)
+        named = {name: self.rows_at_positions(values, fill=side_fill) for name, values in sides.items()}
+        return fn(logits.squeeze(0), self._targets, extra, **named)
 
     def sum_of_sample_mean(self, x):
         return (x * self._loss_masks / self._denominators).sum()

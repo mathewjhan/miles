@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from tests.fast.fixtures.score_centering_fixtures import _args, _flat_sampling_mask, _meta, _Tokenizer
+from tests.fast.fixtures.score_centering_fixtures import _args, _flat_sampling_mask, _mc_meta, _meta, _Tokenizer
 from tests.fast.fixtures.session_fixtures import make_session_server_config
 
 from miles.rollout.generate_utils.rollout_topk_logprobs import validate_rollout_topk_logprobs_sample
@@ -25,8 +25,15 @@ from miles.rollout.session.v2.session_state import SessionRegistryV2
 @pytest.mark.parametrize(
     "registry_type,core_type", [(SessionRegistry, SessionCore), (SessionRegistryV2, SessionCoreV2)]
 )
-def test_score_centering_training_and_evaluation_sessions(registry_type: type, core_type: type) -> None:
-    config = make_session_server_config(rollout_top_logprobs_num=128, rollout_temperature=0.7)
+@pytest.mark.parametrize("monte_carlo", [False, True])
+def test_score_centering_training_and_evaluation_sessions(
+    registry_type: type, core_type: type, monte_carlo: bool
+) -> None:
+    config = make_session_server_config(
+        rollout_top_logprobs_num=0 if monte_carlo else 128,
+        score_centering_mc_samples=3 if monte_carlo else 0,
+        rollout_temperature=0.7,
+    )
     tokenizer = SimpleNamespace(
         create_comparator=lambda: None,
         chat_template_kwargs={},
@@ -45,21 +52,31 @@ def test_score_centering_training_and_evaluation_sessions(registry_type: type, c
             assert request["temperature"] == 0 and "top_logprobs" not in request
             assert "return_flat_raw_output_top_logprobs" not in request
             assert "return_flat_raw_top_logprobs_b64" not in request
+            assert "sampling_distribution_samples" not in request
         else:
             request = prepare_chat_request(
                 {}, tokenizer, config=config, turn_args=None, evaluation=session.evaluation
             ).body
-            assert request["top_logprobs"] == 128 and request["temperature"] == 0.7
-            assert request["return_flat_raw_output_top_logprobs"] and request["return_flat_raw_top_logprobs_b64"]
+            assert request["temperature"] == 0.7
+            if monte_carlo:
+                assert request["sampling_distribution_samples"] == 3 and "top_logprobs" not in request
+            else:
+                assert request["top_logprobs"] == 128
+                assert request["return_flat_raw_output_top_logprobs"] and request["return_flat_raw_top_logprobs_b64"]
             with pytest.raises(MessageValidationError, match="temperature"):
                 prepare_chat_request(
                     {"temperature": 0}, tokenizer, config=config, turn_args=None, evaluation=session.evaluation
                 )
 
 
-def test_session_producer_trims_candidates_with_tito_tokens() -> None:
+@pytest.mark.parametrize("monte_carlo", [False, True])
+def test_session_producer_trims_candidates_with_tito_tokens(monte_carlo: bool) -> None:
     records = []
     for prompt, output, probabilities in (([0, 1], [2, 3], [0.5, 0.25]), ([0, 1, 2, 6], [4, 5], [0.55, 0.2])):
+        meta = _meta(output, probabilities)
+        if monte_carlo:
+            meta = {key: value for key, value in meta.items() if not key.startswith("output_top_")}
+            meta.update(_mc_meta([[token, token, 7] for token in output], [[p, p, 0.1] for p in probabilities]))
         records.append(
             SessionRecord(
                 timestamp=2.0,
@@ -67,8 +84,8 @@ def test_session_producer_trims_candidates_with_tito_tokens() -> None:
                 method="POST",
                 path="v1/chat/completions",
                 status_code=200,
-                request={"input_ids": prompt, "top_logprobs": 3},
-                response={"choices": [{"meta_info": _meta(output, probabilities), "finish_reason": "stop"}]},
+                request={"input_ids": prompt, "sampling_distribution_samples" if monte_carlo else "top_logprobs": 3},
+                response={"choices": [{"meta_info": meta, "finish_reason": "stop"}]},
             )
         )
     samples = compute_samples_from_openai_records(
@@ -79,10 +96,14 @@ def test_session_producer_trims_candidates_with_tito_tokens() -> None:
         max_trim_tokens=1,
     )
     assert samples[0].response_length == 1
-    assert samples[0].rollout_topk_token_ids.shape == (1, 3)
+    assert (samples[0].rollout_mc_token_ids if monte_carlo else samples[0].rollout_topk_token_ids).shape == (1, 3)
     merged = merge_samples(samples, _Tokenizer())
     assert merged.loss_mask == [1, 0, 1, 1]
-    validate_rollout_topk_logprobs_sample(merged, 3)
+    if monte_carlo:
+        np.testing.assert_array_equal(merged.rollout_mc_token_ids, [[2, 2, 7], [-1, -1, -1], [4, 4, 7], [5, 5, 7]])
+        assert merged.rollout_topk_token_ids is None
+    else:
+        validate_rollout_topk_logprobs_sample(merged, 3)
 
 
 @pytest.mark.parametrize("evaluation", [False, True])
@@ -107,9 +128,11 @@ def test_evaluation_client_top_logprobs_do_not_collect_training_candidates(evalu
     assert (samples[0].rollout_topk_log_probs is None) is evaluation
 
 
-def test_filtered_session_request_and_producer() -> None:
+@pytest.mark.parametrize("monte_carlo", [False, True])
+def test_filtered_session_request_and_producer(monte_carlo: bool) -> None:
     config = make_session_server_config(
-        rollout_top_logprobs_num=3,
+        rollout_top_logprobs_num=0 if monte_carlo else 3,
+        score_centering_mc_samples=3 if monte_carlo else 0,
         rollout_sampling_logprobs_mode="support",
         rollout_temperature=0.7,
         use_sampling_support_replay=True,
@@ -125,12 +148,14 @@ def test_filtered_session_request_and_producer() -> None:
     )
     assert prepared.body["return_sampling_mask"] is True
     assert prepared.body["return_flat_raw_sampling_mask"] and prepared.body["return_flat_raw_sampling_mask_b64"]
-    assert prepared.body["sampling_logprobs_mode"] == "support"
+    assert prepared.body["sampling_logprobs_mode"] == ("selected" if monte_carlo else "support")
     assert "top_logprobs" not in prepared.body
     meta = {
         "output_token_logprobs": [(math.log(0.4), 2, None)],
-        **_flat_sampling_mask([[2, 3]], [[math.log(4 / 7), math.log(3 / 7)]]),
+        **_flat_sampling_mask([[2, 3]], [math.log(4 / 7)] if monte_carlo else [[math.log(4 / 7), math.log(3 / 7)]]),
     }
+    if monte_carlo:
+        meta.update(_mc_meta([[3, 3, 3]], [[3 / 7] * 3]))
     record = SessionRecord(
         timestamp=2.0,
         request_timestamp=1.0,
@@ -148,8 +173,11 @@ def test_filtered_session_request_and_producer() -> None:
         max_trim_tokens=0,
     )
     assert len(samples) == 1
-    validate_rollout_topk_logprobs_sample(samples[0], 3)
-    np.testing.assert_array_equal(samples[0].rollout_topk_token_ids, [[2, 3, -1]])
+    if monte_carlo:
+        np.testing.assert_array_equal(samples[0].rollout_mc_token_ids, [[3, 3, 3]])
+    else:
+        validate_rollout_topk_logprobs_sample(samples[0], 3)
+        np.testing.assert_array_equal(samples[0].rollout_topk_token_ids, [[2, 3, -1]])
     np.testing.assert_allclose(samples[0].rollout_log_probs, [math.log(4 / 7)])
 
 
@@ -190,10 +218,10 @@ def test_session_request_owns_sampling_logprobs_mode(candidate_count: int, filte
 @pytest.mark.parametrize(
     "override,match",
     [
-        ({"temperature": 0.8}, "Rollout top-k logprobs"),
+        ({"temperature": 0.8}, "Rollout candidate logprobs"),
         ({"top_p": 0.9}, "bounded training-request sampling"),
-        ({"min_p": 0.1}, "Rollout top-k logprobs"),
-        ({"logit_bias": {"1": 2}}, "Rollout top-k logprobs"),
+        ({"min_p": 0.1}, "Rollout candidate logprobs"),
+        ({"logit_bias": {"1": 2}}, "Rollout candidate logprobs"),
     ],
 )
 def test_final_model_sampling_rules_are_validated(override: dict, match: str) -> None:

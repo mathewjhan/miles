@@ -17,6 +17,7 @@ from typing import Any
 
 import orjson
 
+from miles.rollout.generate_utils.distribution_samples import configure_distribution_samples_request
 from miles.rollout.generate_utils.rollout_topk_logprobs import configure_rollout_topk_logprobs_request
 from miles.rollout.generate_utils.sampling_mask import (
     configure_sampling_mask_request,
@@ -101,9 +102,11 @@ def prepare_chat_request(
         # Model rules must not re-enable training replay outputs for evaluation.
         request_args.update(return_sampling_mask=False, return_routed_experts=False, return_indexer_topk=False)
         request_args.pop("routed_experts_start_len", None)
+        request_args.pop("sampling_distribution_samples", None)
     else:
         try:
             configure_rollout_topk_logprobs_request(config, request_args, openai=True)
+            configure_distribution_samples_request(config, request_args, openai=True)
             return_sampling_mask = validate_sampling_support_request(
                 request_args,
                 replay_enabled=sampling_support_replay,

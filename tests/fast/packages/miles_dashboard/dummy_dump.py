@@ -165,6 +165,7 @@ def _make_args(dump_dir: Path, *, num_prompts: int, n_samples_per_prompt: int) -
         qkv_format="thd",
         multimodal_token_space_processing=False,
         rollout_top_logprobs_num=0,
+        score_centering_mc_samples=0,
         enable_sample_ownership_checker=False,
         use_rollout_routing_replay=False,
         use_rollout_indexer_replay=False,

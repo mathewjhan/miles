@@ -14,6 +14,10 @@ from tqdm import tqdm
 from miles.rollout.base_types import GenerateFnInput, RolloutFnEvalOutput, RolloutFnTrainOutput
 from miles.rollout.filter_hub.base_types import MetricGatherer
 from miles.rollout.filter_hub.common_filters import apply_preput_filters
+from miles.rollout.generate_utils.distribution_samples import (
+    append_distribution_samples,
+    configure_distribution_samples_request,
+)
 from miles.rollout.generate_utils.rollout_topk_logprobs import (
     append_rollout_topk_logprobs,
     configure_rollout_topk_logprobs_request,
@@ -224,6 +228,7 @@ async def generate(
         payload["top_logprobs_num"] = opd_top_k
     if not evaluation:
         configure_rollout_topk_logprobs_request(args, payload)
+        configure_distribution_samples_request(args, payload)
 
     if (extra_key := sample.kv_cache_namespace) is not None:
         payload["extra_key"] = extra_key
@@ -289,6 +294,8 @@ async def generate(
     sample.tokens = sample.tokens + new_response_tokens
     sample.response_length += len(new_response_tokens)
     sample.response += output["text"]
+    if k := payload.get("sampling_distribution_samples"):
+        append_distribution_samples(sample, output["meta_info"], k)
     if not evaluation:
         append_rollout_topk_logprobs(
             sample,

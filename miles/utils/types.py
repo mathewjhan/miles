@@ -187,6 +187,8 @@ class Sample:
     rollout_log_probs: list[float] | None = None  # Log probabilities from rollout engine
     rollout_topk_token_ids: numpy.ndarray | None = None  # [response_length, k], int32; -1 pads unused slots
     rollout_topk_log_probs: numpy.ndarray | None = None  # [response_length, k], float32; -inf pads unused slots
+    rollout_mc_token_ids: numpy.ndarray | None = None  # [response_length, K], int32; repeats are independent draws
+    rollout_mc_log_probs: numpy.ndarray | None = None  # [response_length, K], float32
     rollout_sampling_mask: RolloutSamplingMask | None = None
     rollout_routed_experts: numpy.ndarray | None = (
         None  # Routed experts from rollout engine. shape: (num_tokens-1, num_layers, moe_router_topk), dtype=int32
@@ -378,6 +380,11 @@ class Sample:
                 f"rollout_sampling_mask length ({len(self.rollout_sampling_mask)}) "
                 f"!= response_length ({self.response_length})"
             )
+        if self.rollout_mc_token_ids is not None or self.rollout_mc_log_probs is not None:
+            ids, logps = self.rollout_mc_token_ids, self.rollout_mc_log_probs
+            assert ids is not None and logps is not None, "Monte Carlo IDs and logprobs must both be present"
+            assert ids.ndim == 2 and ids.shape == logps.shape, "Monte Carlo array shapes do not match"
+            assert ids.shape[0] == self.response_length, "Monte Carlo arrays do not match response length"
         if self.teacher_log_probs is not None:
             assert (
                 len(self.teacher_log_probs) == self.response_length
@@ -425,6 +432,9 @@ class Sample:
         if self.rollout_topk_token_ids is not None:
             self.rollout_topk_token_ids = self.rollout_topk_token_ids[:-n]
             self.rollout_topk_log_probs = self.rollout_topk_log_probs[:-n]
+        if self.rollout_mc_token_ids is not None:
+            self.rollout_mc_token_ids = self.rollout_mc_token_ids[:-n]
+            self.rollout_mc_log_probs = self.rollout_mc_log_probs[:-n]
         if self.rollout_log_probs is not None:
             self.rollout_log_probs = self.rollout_log_probs[:-n]
         if self.rollout_sampling_mask is not None:
@@ -471,6 +481,8 @@ class Sample:
         self.rollout_log_probs = None
         self.rollout_topk_token_ids = None
         self.rollout_topk_log_probs = None
+        self.rollout_mc_token_ids = None
+        self.rollout_mc_log_probs = None
         self.rollout_sampling_mask = None
         self.rollout_routed_experts = None
         self.rollout_indexer_topk = None

@@ -4520,6 +4520,7 @@ class TestValidateCompileWarmup:
             ({"pipeline_model_parallel_size": 2}, "--pipeline-model-parallel-size"),
             ({"multimodal_token_space_processing": True}, "--multimodal-token-space-processing"),
             ({"use_critic": True}, "--use-critic"),
+            ({"score_centering_mc_samples": 3}, "--score-centering-mc-samples"),
             ({"custom_convert_samples_to_train_data_path": "x.py"}, "--custom-convert-samples-to-train-data-path"),
             ({"custom_reward_post_process_path": "x.py"}, "--custom-reward-post-process-path"),
             ({"use_routing_replay": True}, "--use-routing-replay without --use-rollout-routing-replay"),

@@ -5,17 +5,31 @@ from copy import deepcopy
 import numpy as np
 import pytest
 import torch
-from tests.fast.fixtures.score_centering_fixtures import _args, _Tokenizer, _turn
+from tests.fast.fixtures.score_centering_fixtures import _args, _mc_meta, _Tokenizer, _turn
 
 from miles.backends.training_utils import parallel
 from miles.backends.training_utils.data.context_parallel import get_sum_of_sample_mean
+from miles.backends.training_utils.data.rollout import DataIterator
 from miles.backends.training_utils.loss.hub.losses import get_loss_function
 from miles.backends.training_utils.loss.hub.score_centering import ScoreCenteringInputs, score_centering_loss
 from miles.backends.training_utils.loss.objective import compute_advantages_and_returns, loss_function
 from miles.backends.training_utils.parallel import GroupInfo, ParallelState
-from miles.ray.rollout.train_data_conversion import convert_samples_to_train_data, split_train_data_by_dp_raw
+from miles.backends.training_utils.torch_native.actor import SAMPLING_MASK_KEYS, TRAIN_KEYS
+from miles.ray.rollout.train_data_conversion import (
+    ROLLOUT_DATA_VALUE_SPEC,
+    convert_samples_to_train_data,
+    split_train_data_by_dp_raw,
+)
+from miles.rollout.generate_utils.distribution_samples import append_distribution_samples
 from miles.rollout.generate_utils.sample_utils import merge_samples
-from miles.rollout.session.samples.codec import decode_samples_and_merge_input_sample, encode_samples
+from miles.rollout.session.samples.codec import (
+    COMPUTED_FIELDS,
+    ROLLOUT_SAMPLING_MASK_FIELDS,
+    decode_samples_and_merge_input_sample,
+    encode_samples,
+)
+from miles.utils.object_store import RayObjectStore
+from miles.utils.sampling_mask import RolloutSamplingMask
 from miles.utils.types import Sample
 
 
@@ -33,25 +47,62 @@ def single_rank(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize("mode", ["none", "tis", "mis"])
 @pytest.mark.parametrize("ci_test", [False, True])
-def test_multiturn_wire_dp_split_and_training_gradient(single_rank: None, mode: str, ci_test: bool) -> None:
+@pytest.mark.parametrize("candidates", ["head", "mc", "mc_filtered"])
+def test_multiturn_wire_dp_split_and_training_gradient(
+    single_rank: None, ray_local_mode, mode: str, ci_test: bool, candidates: str
+) -> None:
+    monte_carlo = candidates != "head"
+    filtered = candidates == "mc_filtered"
     first = _turn([0, 1], [2, 3], [0.5, 0.25])
     second = _turn([0, 1, 2, 3, 6], [4, 5], [0.55, 0.2])
+    if monte_carlo:
+        for sample, draw_ids, probabilities in ((first, [3, 3, 7], [0.25] * 3), (second, [5, 5, 7], [0.2, 0.2, 0.25])):
+            sample.rollout_topk_token_ids = sample.rollout_topk_log_probs = None
+            append_distribution_samples(
+                sample,
+                {"output_token_logprobs": [(0, 0, None)] * 2, **_mc_meta([draw_ids] * 2, [probabilities] * 2)},
+                3,
+            )
+            if filtered:
+                sample.rollout_sampling_mask = RolloutSamplingMask.from_mask_list([sample.tokens[-2:] + [7]] * 2)
+    ids_field = "rollout_mc_token_ids" if monte_carlo else "rollout_topk_token_ids"
+    logps_field = "rollout_mc_log_probs" if monte_carlo else "rollout_topk_log_probs"
     merged = merge_samples([first, second], _Tokenizer())
     assert merged.loss_mask == [1, 1, 0, 1, 1]
-    assert (merged.rollout_topk_token_ids[2] == -1).all()
-    assert np.isneginf(merged.rollout_topk_log_probs[2]).all()
+    assert (getattr(merged, ids_field)[2] == -1).all()
+    assert np.isneginf(getattr(merged, logps_field)[2]).all()
     merged.strip_last_output_tokens(1, _Tokenizer())
-    wire = encode_samples([merged], {"test": True})
-    restored = decode_samples_and_merge_input_sample(wire, Sample()).samples[0]
-    np.testing.assert_array_equal(restored.rollout_topk_token_ids, [[2, 3, -1], [2, 3, -1], [-1, -1, -1], [4, 5, -1]])
-    np.testing.assert_array_equal(restored.rollout_topk_log_probs, merged.rollout_topk_log_probs)
+    fields = COMPUTED_FIELDS + ROLLOUT_SAMPLING_MASK_FIELDS if filtered else COMPUTED_FIELDS
+    wire = encode_samples([merged], {"test": True}, fields=fields)
+    restored = decode_samples_and_merge_input_sample(wire, Sample(), fields=fields).samples[0]
+    np.testing.assert_array_equal(
+        getattr(restored, ids_field),
+        (
+            [[3, 3, 7], [3, 3, 7], [-1, -1, -1], [5, 5, 7]]
+            if monte_carlo
+            else [[2, 3, -1], [2, 3, -1], [-1, -1, -1], [4, 5, -1]]
+        ),
+    )
+    np.testing.assert_array_equal(getattr(restored, logps_field), getattr(merged, logps_field))
     restored.reward, restored.index = 1.0, 0
     other = deepcopy(restored)
     other.index, other.reward = 1, -0.7
-    args = _args(score_centering_is=mode, ci_test=ci_test)
+    args = _args(
+        score_centering_is=mode,
+        ci_test=ci_test,
+        score_centering_estimator="monte_carlo" if monte_carlo else "rollout_head_trainer_tail",
+        score_centering_mc_samples=3 if monte_carlo else 0,
+        rollout_top_logprobs_num=0 if monte_carlo else 3,
+        use_sampling_support_replay=filtered,
+    )
     data = convert_samples_to_train_data(args, [restored, other], {}, None, None)
     batch = split_train_data_by_dp_raw(args, data, dp_size=2)[1]
-    np.testing.assert_array_equal(batch["rollout_topk_token_ids"][0], restored.rollout_topk_token_ids)
+    store = RayObjectStore(frees_objects=True)
+    ref = store.put(batch, value_spec=ROLLOUT_DATA_VALUE_SPEC)
+    with store.get(ref) as fetched:
+        batch = DataIterator(fetched, micro_batch_size=1).get_next(TRAIN_KEYS + SAMPLING_MASK_KEYS)
+    store.remove(ref)
+    np.testing.assert_array_equal(batch[ids_field][0], getattr(restored, ids_field))
     batch["total_lengths"] = [len(restored.tokens)]
     batch["unconcat_tokens"] = [torch.tensor(restored.tokens)]
     batch["loss_masks"] = [torch.tensor(restored.loss_mask)]
@@ -65,23 +116,48 @@ def test_multiturn_wire_dp_split_and_training_gradient(single_rank: None, mode: 
     loss, metrics = get_loss_function(args)(args, batch, logits, reduce)
     actual = torch.autograd.grad(loss, logits)[0]
     reference_logits = logits.detach().clone().requires_grad_()
-    logp = (reference_logits[0, 1:-1, :8] / 0.7).log_softmax(-1)
-    ids = torch.tensor(restored.rollout_topk_token_ids, dtype=torch.long)
+    work = reference_logits[0, 1:-1, :8] / 0.7
+    if filtered:
+        allowed = torch.zeros_like(work, dtype=torch.bool)
+        for row, support in enumerate([[2, 3, 7], [2, 3, 7], [6], [4, 5, 7]]):
+            allowed[row, support] = True
+        work = work.masked_fill(~allowed, -torch.inf)
+    logp = work.log_softmax(-1)
+    ids = torch.tensor(getattr(restored, ids_field), dtype=torch.long)
     mask = torch.tensor(restored.loss_mask, dtype=torch.bool)
-    reference, _ = score_centering_loss(
-        ScoreCenteringInputs(
-            train_log_probs=logp.gather(-1, torch.tensor(restored.tokens[2:])[:, None]).squeeze(-1),
-            train_head_log_probs=logp.gather(-1, ids.clamp_min(0)),
-            rollout_log_probs=torch.tensor(restored.rollout_log_probs),
-            rollout_head_log_probs=torch.tensor(restored.rollout_topk_log_probs),
-            head_mask=(ids >= 0) & mask[:, None],
-            advantages=mask.float() * -0.7,
-            mode=mode,
-        ),
-    )
-    expected = torch.autograd.grad(reduce(reference), reference_logits)[0]
+    if monte_carlo:
+        response_logp = logp.gather(-1, torch.tensor(restored.tokens[2:])[:, None]).squeeze(-1)[mask]
+        draw_logp = logp[mask].gather(-1, ids[mask])
+
+        def weights(p, q):
+            ratio = (p.detach() - q).exp()
+            if mode == "none":
+                return torch.ones_like(ratio)
+            elif mode == "tis":
+                return ratio.clamp(max=2)
+            else:
+                return torch.where((ratio >= 0.5) & (ratio <= 5), ratio, 0)
+
+        response_weight = weights(response_logp, torch.tensor(restored.rollout_log_probs)[mask])
+        draw_weight = weights(draw_logp, torch.tensor(restored.rollout_mc_log_probs)[mask])
+        reference = (0.7 * (response_weight * response_logp - (draw_weight * draw_logp).mean(-1))).mean()
+    else:
+        reference, _ = score_centering_loss(
+            ScoreCenteringInputs(
+                train_log_probs=logp.gather(-1, torch.tensor(restored.tokens[2:])[:, None]).squeeze(-1),
+                train_head_log_probs=logp.gather(-1, ids.clamp_min(0)),
+                rollout_log_probs=torch.tensor(restored.rollout_log_probs),
+                rollout_head_log_probs=torch.tensor(restored.rollout_topk_log_probs),
+                head_mask=(ids >= 0) & mask[:, None],
+                advantages=mask.float() * -0.7,
+                mode=mode,
+            ),
+        )
+        reference = reduce(reference)
+    expected = torch.autograd.grad(reference, reference_logits)[0]
     torch.testing.assert_close(actual, expected, atol=2e-6, rtol=2e-6)
     assert torch.isfinite(loss) and all(torch.isfinite(value) for value in metrics.values())
+    assert ("sc_tail_ratio" not in metrics) is monte_carlo
     assert (actual[0, 3] == 0).all()  # observation token
     assert (actual[..., 8:] == 0).all()  # padded vocabulary
     # Independent k3 formula checks direction and excludes the masked NaN observation.

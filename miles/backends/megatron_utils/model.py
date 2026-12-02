@@ -509,6 +509,8 @@ def run_forward_backward_pass(
                 "rollout_topk_token_ids",
                 "rollout_topk_lengths",
                 "rollout_topk_log_probs",
+                "rollout_mc_token_ids",
+                "rollout_mc_log_probs",
                 "max_seq_lens",
                 "witness_ids",
                 "opd_reverse_kl",

@@ -8,6 +8,10 @@ from typing import Any
 import numpy as np
 import pybase64
 
+from miles.rollout.generate_utils.distribution_samples import (
+    append_distribution_samples,
+    configure_distribution_samples_request,
+)
 from miles.rollout.generate_utils.rollout_topk_logprobs import (
     append_rollout_topk_logprobs,
     configure_rollout_topk_logprobs_request,
@@ -162,6 +166,7 @@ def compute_request_payload(
 
     if not evaluation:
         configure_rollout_topk_logprobs_request(args, payload)
+        configure_distribution_samples_request(args, payload)
     if args.use_output_store and not evaluation and any(payload.get(field.request_key) for field in FIELDS):
         if "image_data" in payload:
             # A media prompt's routed experts have one row per expanded media token, not per prompt token.
@@ -243,6 +248,8 @@ async def update_sample_from_response(
     if sample.rollout_log_probs is None:
         sample.rollout_log_probs = []
     sample.rollout_log_probs += new_response_log_probs
+    if k := payload.get("sampling_distribution_samples"):
+        append_distribution_samples(sample, output["meta_info"], k)
     # With the output store, the trainer builds support-mode candidates from the stored mask.
     if payload.get("top_logprobs_num") or (sampling_logprobs_mode == "support" and not via_store):
         append_rollout_topk_logprobs(
