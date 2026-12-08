@@ -1,0 +1,25 @@
+tests/fast/rollout/session/test_score_centering.py
+  s_09e20f2a991141::t_11bb382ab4d1f9 151
+tests/fast/rollout/generate_utils/test_score_centering_native.py
+  s_09e20f2a991141::t_11bb382ab4d1f9 31,90
+tests/fast/rollout/generate_utils/test_score_centering_contracts.py
+  s_09e20f2a991141::t_11bb382ab4d1f9 321
+miles/rollout/generate_utils/distribution_samples.py
+  s_09e20f2a991141::t_0158e4566faaab 23,25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3e8ffc4b57062b29aad32b55a140182a421b2de0",
+  "prompts": {},
+  "sessions": {
+    "s_09e20f2a991141": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20f44-6fcc-7542-9276-dbb345c280de",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Mathew Han <mathewjhan@gmail.com>"
+    }
+  }
+}
