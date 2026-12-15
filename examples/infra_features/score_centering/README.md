@@ -1,6 +1,6 @@
 # Score Centering
 
-Correct off-policy score drift using the sampler's top-k probabilities, with optional truncated or masked importance weights.
+Correct off-policy score drift using the sampler's top-k probabilities or Monte Carlo draws, with optional truncated or masked importance weights.
 
 This implements [Score Centering Stabilizes Off-policy Reinforcement Learning](https://arxiv.org/abs/2609.20807), including the efficient top-k approximation in Appendix A.
 
@@ -27,6 +27,21 @@ Keep reward mean subtraction enabled. Disabling standard-deviation normalization
 
 Choose `--score-centering-is tis` for weights clipped at `--score-centering-tis-clip` (default 2). Choose `mis` to retain ratios in `[--score-centering-mis-low, --score-centering-mis-high]` (defaults 0.5 and 5), setting other weights to zero. These weights are centered together with the score. Use these options instead of `--use-tis` or a custom TIS function.
 
+For Monte Carlo, replace the top-logprob collection setting with:
+
+```bash
+--score-centering-estimator monte_carlo \
+--score-centering-mc-samples 64 \
+--rollout-top-logprobs-num 0 \
+--score-centering-is tis
+```
+
+SGLang must support `sampling_distribution_samples` and return `output_sampling_distribution_samples` in `meta_info`. Miles requests independent draws with replacement and preserves duplicates in `rollout_mc_token_ids` and `rollout_mc_log_probs`, each shaped `[response_length, K]`. The correction is `mean(stop_gradient(f(p[draw] / q[draw])) * log(p[draw]))`. It shares the response term, importance-weight settings, and loss reduction with the default `rollout_head_trainer_tail` estimator.
+
+With filtered sampling, MC still records all support IDs for trainer normalization. It requests `sampling_logprobs_mode="selected"`: the response logprob plus the separate MC draw logprobs, instead of logprobs for every support token. `K` is independent of the `top_k` sampling filter. MC arrays use `8 * K` bytes per response token before transport overhead, plus the existing response logprob and any filtered support IDs. With the output store, support IDs can be stored there while MC arrays remain in the response metadata.
+
+Both ordinary decoding and DFLASH use this format. DFLASH requires both speculative acceptance thresholds to equal 1; other speculative methods remain unsupported. Training requests fix `K`, reject a conflicting request value, and replace client top-logprob output options with MC collection. Evaluation does not request training draws.
+
 The existing entropy and reference-KL loss options remain available. They are separate regularizers; the score-centering identity applies to the policy-gradient term.
 With filtered sampling, sampling-support replay rules prohibit reference KL; entropy is computed over the recorded support.
 The loss keeps full-vocabulary actor scores for reference KL, matching the reference forward even if called directly with replayed candidates. This does not remove the startup restriction above.
@@ -38,7 +53,7 @@ Training logs include `train/train_rollout_logprob_abs_diff` and `train/train_ro
 
 When the rollout distribution differs from the current trainer, even a constant reward can produce an unwanted average policy update. Score centering subtracts the expected weighted score under the rollout distribution.
 
-Let `p` be the current trainer distribution, `q` the distribution that actually sampled the token, `H` the stored candidates, `A` the detached advantage, and `f` the selected importance-weight function. The implementation computes:
+Let `p` be the current trainer distribution, `q` the distribution that actually sampled the token, `H` the stored candidates, `A` the detached advantage, and `f` the selected importance-weight function. The default `rollout_head_trainer_tail` estimator computes:
 
 ```text
 rho   = max(1 - sum(q[H]), 1e-6) / max(1 - sum(p[H]), 1e-6)
@@ -89,17 +104,18 @@ Custom rollout producers must supply these fields with probabilities from the ac
 ## Supported configurations and limits
 
 - The shared loss is wired into Megatron and FSDP. Candidate selection supports tensor parallelism, packed (`thd`) and padded (`bshd`) zigzag context parallelism, and packed all-gather context parallelism.
-- Sampling requires a fixed positive temperature and `min_p=0` on every call. Filtered sampling, including top-p filtering, automatically uses support mode and requires a positive `top_k`, for example `--rollout-top-p 0.9 --rollout-top-k 64 --rollout-top-logprobs-num 128`. Global filtered rollout settings automatically enable sampling-support replay; per-request overrides are checked when each request is built. See the [sampling-support replay guide](../../../docs/advanced/sampling-support-replay.md) for its request and server requirements.
+- Sampling requires a fixed positive temperature and `min_p=0` on every call. Filtered sampling requires a positive `top_k`. The default estimator uses support mode, for example `--rollout-top-p 0.9 --rollout-top-k 64 --rollout-top-logprobs-num 128`; MC uses selected mode as described above. Global filtered rollout settings automatically enable sampling-support replay; per-request overrides are checked when each request is built. See the [sampling-support replay guide](../../../docs/advanced/sampling-support-replay.md) for its request and server requirements.
 - Filtered sampling requires SGLang with support log probabilities (SGLang PR [#40932](https://github.com/sgl-project/sglang/pull/40932), included in the `sglang-miles` branch by [#41047](https://github.com/sgl-project/sglang/pull/41047), merge commit [`ae04cb14046896b6d453758c5769d639deedd353`](https://github.com/sgl-project/sglang/commit/ae04cb14046896b6d453758c5769d639deedd353) or a descendant containing it). External servers must set `SGLANG_RETURN_ORIGINAL_LOGPROB=0` like Miles-managed workers. OpenAI session responses must expose the SGLang fields above in `choices[0].meta_info`; a generic OpenAI-compatible server without that metadata is insufficient.
 - The SGLang router must include [sgl-router-for-miles #21](https://github.com/radixark/sgl-router-for-miles/pull/21) (`df2c790`; see `Git Commit` in `smg --version-verbose`), which raises the chat `top_logprobs` limit from 20 to 128 and forwards `sampling_logprobs_mode`.
 - Flat candidate transport requires SGLang PR [#42890](https://github.com/sgl-project/sglang/pull/42890), included in the `sglang-miles` branch by [#42838](https://github.com/sgl-project/sglang/pull/42838), and flat support transport requires SGLang PR [#50126](https://github.com/sgl-project/sglang/pull/50126) (`return_flat_raw_sampling_mask`). A router must forward these request fields: [sgl-router-for-miles #24](https://github.com/radixark/sgl-router-for-miles/pull/24) does for chat candidates, and [#32](https://github.com/radixark/sgl-router-for-miles/pull/32) for `/generate` candidates and the sampling masks on both endpoints. Without them, SGLang returns nested rows, which Miles rejects.
-- Constrained/custom sampling, speculative decoding, true-on-policy mode, OPD, multi-LoRA/Tinker losses, sequence masking, custom policy-loss reducers, custom train-data converters, and logprob recomputation via prefill are rejected. Multimodal token expansion is not supported. The initial advantage estimator is GRPO.
+- Constrained/custom sampling, speculative decoding other than DFLASH, true-on-policy mode, OPD, multi-LoRA/Tinker losses, sequence masking, custom policy-loss reducers, custom train-data converters, and logprob recomputation via prefill are rejected. Multimodal token expansion is not supported. The initial advantage estimator is GRPO.
 - Retaining `k=128` uses about 1 KiB per response position for the two arrays, before transport overhead. Eligible support-mode training batches replace the duplicate ID array with one int32 count per response position, saving `4 * (k - 1)` bytes per position in training transport and storage. Source Samples and session payloads keep the original storage cost. Larger `k` improves the unfiltered tail approximation at additional storage and compute cost.
 
 ## Metrics and verification
 
 Training logs include `sc_correction`, `sc_train_head_mass`, `sc_rollout_head_mass`, `sc_tail_ratio`, `sc_importance_weight`, `train_rollout_kl`, and `train_rollout_logprob_abs_diff`, under the usual `train/` namespace. Small head mass means more of the distribution is approximated by the tail model. Large tail ratios indicate a substantial mismatch in remaining mass.
 For filtered sampling, the head covers the full support, so both head masses and the tail ratio should be approximately one.
+Monte Carlo emits the common correction, importance-weight, and mismatch metrics; head masses and the tail ratio are omitted.
 
 The numerical tests compare gradients against an independent dense-distribution oracle for all three weighting modes, including sampled tokens outside the head, constant rewards, and tiny tails. Pipeline tests exercise real native/session producers, serialization, data-parallel splitting, masks, advantage computation, regularization, and checkpointed loss scaling. Run the focused tests in the repository's test environment:
 

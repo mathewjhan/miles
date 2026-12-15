@@ -93,6 +93,7 @@ def rollout(seed: int):
     )
     if seed % 6 == 0:
         args.score_centering_mc_samples = 3
+        args.score_centering_estimator = "monte_carlo"
         args.loss_type = "score_centering"
         for sample in (*inline, *store):
             response = np.asarray(sample.tokens[len(sample.tokens) - sample.response_length :], dtype=np.int32)
