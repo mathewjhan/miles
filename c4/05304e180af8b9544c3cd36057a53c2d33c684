@@ -1,0 +1,51 @@
+miles/backends/megatron_utils/model.py
+  s_09e20f2a991141::t_2d55369fada77f 515-516
+tests/fast/backends/training_utils/loss/test_response_layout.py
+  s_09e20f2a991141::t_2d55369fada77f 274,317-330,335-343
+miles/backends/training_utils/metrics/log_utils.py
+  s_09e20f2a991141::t_2d55369fada77f 219-220
+miles/backends/training_utils/torch_native/actor.py
+  s_09e20f2a991141::t_2d55369fada77f 74-75
+tests/fast/backends/training_utils/test_score_centering_pipeline.py
+  s_09e20f2a991141::t_2d55369fada77f 8,12,17-23,25-32,50-55,58-69,72-73,75-86,90-97,100-105,119-126,128-157,160
+tests/fast/fixtures/score_centering_fixtures.py
+  s_09e20f2a991141::t_2d55369fada77f 44
+tests/fast/rollout/generate_utils/test_score_centering_contracts.py
+  s_09e20f2a991141::t_2d55369fada77f 7,310,315,327-367
+tests/fast/utils/test_arguments.py
+  s_09e20f2a991141::t_2d55369fada77f 4934
+tests/fast/utils/output_store/test_trainer_columns.py
+  s_09e20f2a991141::t_2d55369fada77f 96
+miles/backends/training_utils/loss/hub/score_centering_loss.py
+  s_09e20f2a991141::t_2d55369fada77f 98,101-102,106-125,127-129,133,136,143-144,147,149,158-164,203
+miles/utils/arguments.py
+  s_09e20f2a991141::t_2d55369fada77f 1413-1417,2432
+miles/backends/training_utils/loss/hub/response_layout.py
+  s_09e20f2a991141::t_2d55369fada77f 78,123,125,258,268,271-274,454,456-457
+examples/infra_features/score_centering/README.md
+  s_09e20f2a991141::t_2d55369fada77f 3,30-44,56,107,111,118
+miles/utils/score_centering.py
+  s_09e20f2a991141::t_2d55369fada77f 7,11-22,25,32,35-37
+tests/fast/backends/training_utils/test_score_centering_distributed.py
+  s_09e20f2a991141::t_2d55369fada77f 112,125,161-164,166-167,179,181-183,185,234-239,288-289
+miles/utils/args/configs/algo.py
+  s_09e20f2a991141::t_2d55369fada77f 142-147
+tests/fast/backends/training_utils/test_true_on_policy_data_log_dtype.py
+  s_09e20f2a991141::t_2d55369fada77f 87-97,116,132
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c405304e180af8b9544c3cd36057a53c2d33c684",
+  "prompts": {},
+  "sessions": {
+    "s_09e20f2a991141": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20f44-6fcc-7542-9276-dbb345c280de",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Mathew Han <mathewjhan@gmail.com>"
+    }
+  }
+}
