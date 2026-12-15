@@ -40,6 +40,12 @@ def requests_support_logprobs(args: Any) -> bool:
 def validate_rollout_topk_logprobs_sampling(
     sampling: Mapping[str, Any], *, temperature: float, candidate_count: int
 ) -> None:
+    validate_rollout_candidate_sampling(sampling, temperature=temperature, candidate_count=candidate_count)
+
+
+def validate_rollout_candidate_sampling(
+    sampling: Mapping[str, Any], *, temperature: float, candidate_count: int | None = None
+) -> None:
     """Require per-call sampling whose distribution the recorded candidates describe.
 
     Top-p/top-k bounds are checked by the rollout args and sampling-support replay;
@@ -47,25 +53,27 @@ def validate_rollout_topk_logprobs_sampling(
     """
     if sampling.get("temperature", temperature) != temperature or not math.isfinite(temperature) or temperature <= 0:
         raise ValueError(
-            "Rollout top-k logprobs collection requires the same positive rollout temperature on every generation call"
+            "Rollout candidate logprobs collection requires the same positive rollout temperature on every generation call"
         )
-    if sampling.get("top_k", -1) > candidate_count:
+    if candidate_count is not None and sampling.get("top_k", -1) > candidate_count:
         raise ValueError(
             "Rollout top-k logprobs collection requires top_k <= --rollout-top-logprobs-num to hold the whole support"
         )
     if sampling.get("min_p", 0.0) != 0.0:
-        raise ValueError("Rollout top-k logprobs collection requires min_p=0.0")
+        raise ValueError("Rollout candidate logprobs collection requires min_p=0.0")
     for key in ("json_schema", "regex", "ebnf", "structural_tag", "custom_logit_processor", "logit_bias"):
         if sampling.get(key):
-            raise ValueError(f"Rollout top-k logprobs collection does not support constrained/custom sampling ({key})")
+            raise ValueError(
+                f"Rollout candidate logprobs collection does not support constrained/custom sampling ({key})"
+            )
     response_format = sampling.get("response_format")
     if response_format and (not isinstance(response_format, Mapping) or response_format.get("type", "text") != "text"):
-        raise ValueError("Rollout top-k logprobs collection does not support constrained response_format")
+        raise ValueError("Rollout candidate logprobs collection does not support constrained response_format")
     tool_choice = sampling.get("tool_choice", "auto")
     if tool_choice not in (None, "auto", "none"):
-        raise ValueError("Rollout top-k logprobs collection does not support constrained tool_choice")
+        raise ValueError("Rollout candidate logprobs collection does not support constrained tool_choice")
     if tool_choice != "none" and any(tool.get("function", {}).get("strict") for tool in sampling.get("tools") or []):
-        raise ValueError("Rollout top-k logprobs collection does not support strict tool schemas")
+        raise ValueError("Rollout candidate logprobs collection does not support strict tool schemas")
 
 
 def rollout_topk_from_support(

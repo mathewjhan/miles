@@ -50,6 +50,7 @@ class TestSglangOpdRequestContract:
                         opd_log_prob_top_k=topk,
                         opd_top_k_strategy=strategy,
                         rollout_top_logprobs_num=0,
+                        score_centering_mc_samples=0,
                         use_rollout_indexer_replay=True,
                     )
                 )

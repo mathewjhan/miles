@@ -192,8 +192,8 @@ def merge_rollout_topk_logprobs_field(turns: Sequence[Sample], field: str, gaps:
     if all(value is None for value in values):
         return None
     if any(value is None or value.shape[1] != values[0].shape[1] for value in values):
-        raise ValueError(f"All turns must carry matching {field} for rollout top-k logprobs collection")
-    fill = -1 if field == "rollout_topk_token_ids" else -np.inf
+        raise ValueError(f"All turns must carry matching {field} for rollout candidate collection")
+    fill = -1 if field.endswith("_token_ids") else -np.inf
     pieces = [values[0]]
     for gap, value in zip(gaps, values[1:], strict=True):
         pieces += [np.full((gap, value.shape[1]), fill, dtype=values[0].dtype), value]

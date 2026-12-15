@@ -196,6 +196,8 @@ def _merge_turns(turns: list[Sample], tokenizer) -> Sample:
         rollout_log_probs=_per_token("rollout_log_probs", default=0.0, observation=0.0),
         rollout_topk_token_ids=merge_rollout_topk_logprobs_field(turns, "rollout_topk_token_ids", obs_lens),
         rollout_topk_log_probs=merge_rollout_topk_logprobs_field(turns, "rollout_topk_log_probs", obs_lens),
+        rollout_mc_token_ids=merge_rollout_topk_logprobs_field(turns, "rollout_mc_token_ids", obs_lens),
+        rollout_mc_log_probs=merge_rollout_topk_logprobs_field(turns, "rollout_mc_log_probs", obs_lens),
         rollout_sampling_mask=merge_sampling_masks(turns, observations),
         teacher_log_probs=_merge_optional_per_token("teacher_log_probs"),
         opd_reverse_kl=_merge_optional_per_token("opd_reverse_kl"),

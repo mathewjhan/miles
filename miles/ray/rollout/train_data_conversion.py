@@ -4,6 +4,7 @@ from typing import Any
 import torch
 
 from miles import platforms
+from miles.rollout.generate_utils.distribution_samples import validate_distribution_samples
 from miles.rollout.generate_utils.rollout_topk_logprobs import validate_rollout_topk_logprobs_sample
 from miles.rollout.reward_shaping import (
     apply_length_penalty,
@@ -34,6 +35,8 @@ ROLLOUT_DATA_TENSOR_DTYPES = {
     "rollout_topk_token_ids": "int32",
     "rollout_topk_lengths": "int32",
     "rollout_topk_log_probs": "float32",
+    "rollout_mc_token_ids": "int32",
+    "rollout_mc_log_probs": "float32",
     "rollout_sampling_mask_ids": "int32",
     "rollout_sampling_mask_offsets": "int64",
     "teacher_log_probs": "float32",
@@ -175,6 +178,12 @@ def convert_samples_to_train_data(
                     validate_rollout_topk_logprobs_sample(sample, k)
             train_data["rollout_topk_token_ids"] = [sample.rollout_topk_token_ids for sample in samples]
             train_data["rollout_topk_log_probs"] = [sample.rollout_topk_log_probs for sample in samples]
+
+    if k := args.score_centering_mc_samples:
+        for sample in samples:
+            validate_distribution_samples(sample, k)
+        train_data["rollout_mc_token_ids"] = [sample.rollout_mc_token_ids for sample in samples]
+        train_data["rollout_mc_log_probs"] = [sample.rollout_mc_log_probs for sample in samples]
 
     has_sampling_mask = any(sample.rollout_sampling_mask is not None for sample in samples)
     if has_sampling_mask:
@@ -628,6 +637,8 @@ def _package_shards(args, data: dict[str, Any], partitions) -> list[dict[str, An
             "rollout_topk_token_ids",
             "rollout_topk_lengths",
             "rollout_topk_log_probs",
+            "rollout_mc_token_ids",
+            "rollout_mc_log_probs",
             "rollout_sampling_mask_ids",
             "rollout_sampling_mask_offsets",
             "rollout_routed_experts",

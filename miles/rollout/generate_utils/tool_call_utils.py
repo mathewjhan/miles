@@ -14,6 +14,7 @@ from sglang.srt.entrypoints.openai.protocol import Tool
 from sglang.srt.function_call.core_types import ToolCallItem
 from sglang.srt.function_call.function_call_parser import FunctionCallParser
 
+from miles.rollout.generate_utils.distribution_samples import pad_distribution_samples
 from miles.rollout.generate_utils.rollout_topk_logprobs import pad_rollout_topk_logprobs
 from miles.rollout.generate_utils.sampling_mask import append_forced_sampling_tokens
 from miles.utils.types import Sample
@@ -76,6 +77,7 @@ def append_observation_tokens(sample: Sample, token_ids: list[int], *, tokenizer
             # signed, so -1 fits rows kept in zstd's narrow uint8 dtype
             padding = np.full((len(token_ids), *rows.shape[1:]), -1, dtype=np.result_type(rows.dtype, np.int8))
             setattr(sample, field, np.concatenate((rows, padding)))
+    pad_distribution_samples(sample, len(token_ids))
     sample.response += tokenizer.decode(token_ids)
     sample.response_length += len(token_ids)
     sample.tokens += token_ids
