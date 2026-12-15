@@ -1,0 +1,65 @@
+miles/ray/rollout/train_data_conversion.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 7,38-39,182-187,640-641
+miles/utils/types.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 190-191,385-389,437-439,486-487
+miles/rollout/session/config.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 45,93
+miles/rollout/session/samples/merge.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 17,167-168
+tests/fast/rollout/test_sglang_rollout.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 20
+tests/fast/utils/output_store/test_trainer_columns.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 94-102
+miles/rollout/generate_utils/tool_call_utils.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 17,80
+tests/fast/rollout/generate_utils/test_generate_endpoint_utils.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 51
+tests/fast/rollout/generate_utils/test_sampling_mask.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 46,118
+tests/fast/rollout/generate_utils/test_score_centering_native.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 8,15-16,18-19,28-35,38-46,52,58-66,69,71,73-74,90,95-96,100-101,108-112,121-122,124,140
+tests/fast/rollout/test_sglang_opd_request_contract.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 53
+miles/rollout/sglang_rollout.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 17-20,235,303-304
+miles/rollout/generate_utils/distribution_samples.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 1-82
+tests/fast/packages/miles_dashboard/dummy_dump.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 169
+miles/rollout/session/request_args.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 20,107,111
+miles/utils/rollout_topk_logprobs.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 43-47,56,58,63,66-68,71,74,76
+tests/fast/rollout/session/test_score_centering.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 10,28-36,55,60-65,72-73,76-79,87-88,99,102-106,131-132,134-135,151,155,157-158,176-180,221,223-224
+miles/utils/args/configs/algo.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 142
+miles/rollout/session/samples/codec.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 45-46,82,191,281-284
+tests/fast/fixtures/session_fixtures.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 41
+miles/rollout/generate_utils/generate_endpoint_utils.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 11-14,178,260-261
+tests/fast/fixtures/score_centering_fixtures.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 44,140-153
+tests/fast/rollout/generate_utils/test_score_centering_contracts.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 7,10-13,304-358
+tests/fast/rollout/session/test_config.py
+  s_09e20f2a991141::t_708c4ae9a34b7e 41,81,225
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bf49ad852554b0f2c2b0b1dab2d2979e281f8a78",
+  "prompts": {},
+  "sessions": {
+    "s_09e20f2a991141": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20f44-6fcc-7542-9276-dbb345c280de",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Mathew Han <mathewjhan@gmail.com>"
+    }
+  }
+}
