@@ -1,51 +1,92 @@
 miles/ray/rollout/train_data_conversion.py
   s_09e20f2a991141::t_708c4ae9a34b7e 7,38-39,182-187,640-641
+  s_09e20f2a991141::t_8b92c34b4ad1ce 7,38-39,182-187,640-641
 miles/utils/types.py
   s_09e20f2a991141::t_708c4ae9a34b7e 190-191,385-389,437-439,486-487
+  s_09e20f2a991141::t_f12bca3ec50c30 190-191,385-389,437-439,486-487
 miles/rollout/session/config.py
   s_09e20f2a991141::t_708c4ae9a34b7e 45,93
+  s_09e20f2a991141::t_f12bca3ec50c30 45,93
 miles/rollout/session/samples/merge.py
   s_09e20f2a991141::t_708c4ae9a34b7e 17,167-168
+  s_09e20f2a991141::t_2d843bc9c654a8 17
+  s_09e20f2a991141::t_f12bca3ec50c30 167-168
 tests/fast/rollout/test_sglang_rollout.py
   s_09e20f2a991141::t_708c4ae9a34b7e 20
+  s_09e20f2a991141::t_0d7fb7aa1d0d63 20
 tests/fast/utils/output_store/test_trainer_columns.py
   s_09e20f2a991141::t_708c4ae9a34b7e 94-102
+  s_09e20f2a991141::t_6a6403195e7922 94-95,96-102
 miles/rollout/generate_utils/tool_call_utils.py
   s_09e20f2a991141::t_708c4ae9a34b7e 17,80
+  s_09e20f2a991141::t_f12bca3ec50c30 17,80
 tests/fast/rollout/generate_utils/test_generate_endpoint_utils.py
   s_09e20f2a991141::t_708c4ae9a34b7e 51
+  s_09e20f2a991141::t_0d7fb7aa1d0d63 51
 tests/fast/rollout/generate_utils/test_sampling_mask.py
   s_09e20f2a991141::t_708c4ae9a34b7e 46,118
+  s_09e20f2a991141::t_0d7fb7aa1d0d63 46,118
 tests/fast/rollout/generate_utils/test_score_centering_native.py
   s_09e20f2a991141::t_708c4ae9a34b7e 8,15-16,18-19,28-35,38-46,52,58-66,69,71,73-74,90,95-96,100-101,108-112,121-122,124,140
+  s_09e20f2a991141::t_2d843bc9c654a8 41-46,60-62,95-96
+  s_09e20f2a991141::t_46d0991d6fbb1f 8,15-16,18-19,28-30,32-35,38-40,52,58-59,63-66,69,71,73-74,100-101,108-112,121-122,124,140
+  s_09e20f2a991141::t_11bb382ab4d1f9 31,90
 tests/fast/rollout/test_sglang_opd_request_contract.py
   s_09e20f2a991141::t_708c4ae9a34b7e 53
+  s_09e20f2a991141::t_0d7fb7aa1d0d63 53
 miles/rollout/sglang_rollout.py
   s_09e20f2a991141::t_708c4ae9a34b7e 17-20,235,303-304
+  s_09e20f2a991141::t_8b92c34b4ad1ce 235,303-304
+  s_09e20f2a991141::t_2d843bc9c654a8 17-20
 miles/rollout/generate_utils/distribution_samples.py
   s_09e20f2a991141::t_708c4ae9a34b7e 1-82
+  s_09e20f2a991141::t_5957dd18f5d865 1-22,31-32,33-47,53-79
+  s_09e20f2a991141::t_2d843bc9c654a8 24,26-30,48-52,80-82
+  s_09e20f2a991141::t_0158e4566faaab 23,25
 tests/fast/packages/miles_dashboard/dummy_dump.py
   s_09e20f2a991141::t_708c4ae9a34b7e 169
+  s_09e20f2a991141::t_d0a7d6b78a3ac3 169
 miles/rollout/session/request_args.py
   s_09e20f2a991141::t_708c4ae9a34b7e 20,107,111
+  s_09e20f2a991141::t_f12bca3ec50c30 20,107,111
 miles/utils/rollout_topk_logprobs.py
   s_09e20f2a991141::t_708c4ae9a34b7e 43-47,56,58,63,66-68,71,74,76
+  s_09e20f2a991141::t_3bf8117dafe96c 46-47,56,58,63,71,74,76
+  s_09e20f2a991141::t_2d843bc9c654a8 66-68
+  s_09e20f2a991141::t_f952956b72b92e 42-45
 tests/fast/rollout/session/test_score_centering.py
   s_09e20f2a991141::t_708c4ae9a34b7e 10,28-36,55,60-65,72-73,76-79,87-88,99,102-106,131-132,134-135,151,155,157-158,176-180,221,223-224
+  s_09e20f2a991141::t_063d5f1fe791a6 10,28,55,60-65,72-73,76-79,87-88,99,102-106,131-132,134-135,155,157-158,176-180
+  s_09e20f2a991141::t_2d843bc9c654a8 29-36
+  s_09e20f2a991141::t_b9f97f61340b3e 221,223-224
+  s_09e20f2a991141::t_11bb382ab4d1f9 151
 miles/utils/args/configs/algo.py
   s_09e20f2a991141::t_708c4ae9a34b7e 142
 miles/rollout/session/samples/codec.py
   s_09e20f2a991141::t_708c4ae9a34b7e 45-46,82,191,281-284
+  s_09e20f2a991141::t_f12bca3ec50c30 45-46,82,191
+  s_09e20f2a991141::t_2d843bc9c654a8 281-284
 tests/fast/fixtures/session_fixtures.py
   s_09e20f2a991141::t_708c4ae9a34b7e 41
+  s_09e20f2a991141::t_b9f97f61340b3e 41
 miles/rollout/generate_utils/generate_endpoint_utils.py
   s_09e20f2a991141::t_708c4ae9a34b7e 11-14,178,260-261
+  s_09e20f2a991141::t_8b92c34b4ad1ce 178,260-261
+  s_09e20f2a991141::t_2d843bc9c654a8 11-14
 tests/fast/fixtures/score_centering_fixtures.py
   s_09e20f2a991141::t_708c4ae9a34b7e 44,140-153
+  s_09e20f2a991141::t_2d843bc9c654a8 145-153
+  s_09e20f2a991141::t_b9f97f61340b3e 44
+  s_09e20f2a991141::t_46d0991d6fbb1f 140-144
 tests/fast/rollout/generate_utils/test_score_centering_contracts.py
   s_09e20f2a991141::t_708c4ae9a34b7e 7,10-13,304-358
+  s_09e20f2a991141::t_75c00b2d2f9182 7,304-307,313-317,319-323,324-346,349,353-358
+  s_09e20f2a991141::t_2d843bc9c654a8 10-13,308,309-312,347-348,350-352
+  s_09e20f2a991141::t_11bb382ab4d1f9 318
 tests/fast/rollout/session/test_config.py
   s_09e20f2a991141::t_708c4ae9a34b7e 41,81,225
+  s_09e20f2a991141::t_6c0db26c6708b8 81
+  s_09e20f2a991141::t_0d7fb7aa1d0d63 41,225
 ---
 {
   "schema_version": "authorship/3.0.0",
