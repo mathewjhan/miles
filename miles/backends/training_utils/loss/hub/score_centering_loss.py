@@ -95,37 +95,58 @@ def score_centering_loss_function(
     with_entropy = args.entropy_coef != 0 or args.observe_training_entropy
     replay = args.use_sampling_support_replay
     support_only = replay and not args.use_kl_loss
+    monte_carlo = args.score_centering_estimator == "monte_carlo"
 
     def candidates(sample: int, positions: torch.Tensor) -> torch.Tensor:
+        if monte_carlo:
+            return torch.as_tensor(batch["rollout_mc_token_ids"][sample])[positions].long()
         return rollout_topk_candidate_ids(batch, sample, positions)
 
     def head_log_probs(sample: int, positions: torch.Tensor) -> torch.Tensor:
-        return torch.as_tensor(batch["rollout_topk_log_probs"][sample])[positions]
+        field = "rollout_mc_log_probs" if monte_carlo else "rollout_topk_log_probs"
+        return torch.as_tensor(batch[field][sample])[positions]
 
-    def score(chunk: torch.Tensor, tokens: torch.Tensor, candidate_ids: torch.Tensor) -> dict[str, torch.Tensor]:
+    def support(sample: int, positions: torch.Tensor) -> torch.Tensor:
+        offsets = torch.as_tensor(batch["rollout_sampling_mask_offsets"][sample])
+        lengths = offsets.diff()[positions]
+        columns = torch.arange(int(lengths.max()) if lengths.numel() else 0)
+        valid = columns < lengths[:, None]
+        ids = torch.full(valid.shape, -1, dtype=torch.long)
+        flat_ids = torch.as_tensor(batch["rollout_sampling_mask_ids"][sample])
+        ids[valid] = flat_ids[(offsets[positions, None] + columns)[valid]].long()
+        return ids
+
+    def score(
+        chunk: torch.Tensor,
+        tokens: torch.Tensor,
+        candidate_ids: torch.Tensor,
+        *,
+        support_ids: torch.Tensor | None = None,
+    ) -> dict[str, torch.Tensor]:
         ids = torch.cat((tokens.unsqueeze(-1), candidate_ids), dim=-1)
+        if replay and support_ids is None:
+            support_ids = candidate_ids
+        scoring_ids = torch.cat((ids, support_ids), dim=-1) if replay and not support_only else ids
         selected, entropy = score_candidates(
             args,
             chunk,
-            ids,
+            scoring_ids,
             chunk_size=layout.chunk_size,
             with_entropy=with_entropy and (not replay or support_only),
-            support_ids=candidate_ids if support_only else None,
+            support_ids=support_ids if support_only else None,
         )
         result = {}
         if args.use_kl_loss:
             # The reference forward scores the full vocabulary, not the replayed support.
             result["kl_log_probs"] = selected[:, 0]
         if replay and not support_only:
-            # The saved candidates cover the entire realized support. Their
-            # full-vocabulary logprobs share a normalizer, which cancels here.
-            head_valid = ids[:, 1:] >= 0
-            head = selected[:, 1:].masked_fill(~head_valid, -torch.inf)
+            head_valid = support_ids >= 0
+            head = selected[:, ids.shape[1] :].masked_fill(~head_valid, -torch.inf)
             normalizer = torch.logsumexp(head, dim=-1, keepdim=True)
             normalizer = torch.where(head_valid.any(-1, keepdim=True), normalizer, 0.0)
-            selected = selected - normalizer
+            selected = selected[:, : ids.shape[1]] - normalizer
             if with_entropy:
-                head = selected[:, 1:].masked_fill(~head_valid, -torch.inf)
+                head = head - normalizer
                 entropy = -(head.exp() * torch.where(torch.isfinite(head), head, 0.0)).sum(-1)
         result["selected"] = selected
         if with_entropy:
@@ -134,7 +155,13 @@ def score_centering_loss_function(
 
     return score_centering_objective(
         args,
-        scored=layout.map_logit_rows(logits, score, side=candidates, side_fill=-1),
+        scored=layout.map_logit_rows(
+            logits,
+            score,
+            side=candidates,
+            side_fill=-1,
+            **({"support_ids": support} if monte_carlo and replay else {}),
+        ),
         active=layout.loss_masks().bool(),
         rollout_log_probs=layout.rows(batch["rollout_log_probs"]),
         advantages=layout.rows(batch["advantages"]),
@@ -173,6 +200,7 @@ def score_centering_objective(
             rollout_head_log_probs=rollout_head_log_probs,
             head_mask=(candidate_ids >= 0) & active.unsqueeze(-1),
             advantages=advantages,
+            estimator=args.score_centering_estimator,
             mode=args.score_centering_is,
             tis_clip=args.score_centering_tis_clip,
             mis_low=args.score_centering_mis_low,

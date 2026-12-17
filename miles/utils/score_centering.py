@@ -4,23 +4,37 @@ import math
 import os
 from argparse import Namespace
 
-from miles.utils.rollout_topk_logprobs import validate_rollout_topk_logprobs_sampling
+from miles.utils.rollout_topk_logprobs import validate_rollout_candidate_sampling
 
 
 def validate_score_centering_args(args: Namespace) -> None:
+    if args.score_centering_estimator == "monte_carlo":
+        if args.loss_type != "score_centering" or args.score_centering_mc_samples <= 0:
+            raise ValueError(
+                "Monte Carlo requires --loss-type score_centering and positive --score-centering-mc-samples"
+            )
+        if args.rollout_top_logprobs_num:
+            raise ValueError("Monte Carlo uses --score-centering-mc-samples; set --rollout-top-logprobs-num to 0")
+    elif args.score_centering_estimator == "rollout_head_trainer_tail":
+        if args.score_centering_mc_samples:
+            raise ValueError("--score-centering-mc-samples requires --score-centering-estimator monte_carlo")
+    else:
+        raise ValueError(f"Unknown score-centering estimator: {args.score_centering_estimator}")
     if args.loss_type != "score_centering":
         return
-    if args.rollout_top_logprobs_num <= 0:
+    if args.score_centering_estimator == "rollout_head_trainer_tail" and args.rollout_top_logprobs_num <= 0:
         raise ValueError("Score centering requires a positive --rollout-top-logprobs-num")
     if not math.isfinite(args.score_centering_tis_clip) or args.score_centering_tis_clip <= 0:
         raise ValueError("--score-centering-tis-clip must be finite and positive")
     low, high = args.score_centering_mis_low, args.score_centering_mis_high
     if not (math.isfinite(low) and math.isfinite(high) and 0 < low <= high):
         raise ValueError("Score-centering MIS bounds must be finite with 0 < low <= high")
-    validate_rollout_topk_logprobs_sampling(
+    validate_rollout_candidate_sampling(
         {"top_k": args.rollout_top_k},
         temperature=args.rollout_temperature,
-        candidate_count=args.rollout_top_logprobs_num,
+        candidate_count=(
+            args.rollout_top_logprobs_num if args.score_centering_estimator == "rollout_head_trainer_tail" else None
+        ),
     )
     if args.advantage_estimator != "grpo":
         raise ValueError("Score centering currently supports --advantage-estimator grpo (group-centered rewards)")

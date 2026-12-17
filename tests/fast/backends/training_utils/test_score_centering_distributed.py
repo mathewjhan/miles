@@ -109,6 +109,7 @@ def _check_loss(
     use_kl: bool = True,
     dtype: torch.dtype = torch.float32,
     samples: tuple[list[int], list[int], list[list[int]]] = _PACKED,
+    estimator: str = "rollout_head_trainer_tail",
 ) -> None:
     args = Namespace(
         log_probs_backend="torch",
@@ -121,6 +122,7 @@ def _check_loss(
         train_backend="megatron",
         backend=Namespace(vocab_size=7),
         score_centering_is=mode,
+        score_centering_estimator=estimator,
         score_centering_tis_clip=2.0,
         score_centering_mis_low=0.5,
         score_centering_mis_high=5.0,
@@ -156,9 +158,13 @@ def _check_loss(
     ]
     if replay:
         sampled_q = [head.values[:, 0].clamp_min(1e-30).log() for head in candidates]
+    draw_ids = [head.indices[:, [1, 1]] if estimator == "monte_carlo" else head.indices for head in candidates]
+    draw_logps = [
+        head.values[:, [1, 1]].log() if estimator == "monte_carlo" else head.values.log() for head in candidates
+    ]
     expected_loss = torch.zeros((), device=device)
-    for part, token, total, response, advantage, mask, head, q_sample in zip(
-        parts, tokens, totals, responses, advantages, masks, candidates, sampled_q, strict=True
+    for part, token, total, response, advantage, mask, head, q_sample, ids, draw_q in zip(
+        parts, tokens, totals, responses, advantages, masks, candidates, sampled_q, draw_ids, draw_logps, strict=True
     ):
         logp = (part[total - response - 1 : total - 1, :7] / 0.7).log_softmax(-1)
         sampled = token[-response:] if response else token[:0]
@@ -170,12 +176,13 @@ def _check_loss(
         per_token, _ = score_centering_loss(
             ScoreCenteringInputs(
                 train_log_probs=logp.gather(-1, sampled[:, None]).squeeze(-1),
-                train_head_log_probs=logp.gather(-1, head.indices.clamp_min(0)),
+                train_head_log_probs=logp.gather(-1, ids.clamp_min(0)),
                 rollout_log_probs=q_sample,
-                rollout_head_log_probs=head.values.log(),
-                head_mask=valid,
-                advantages=advantage,
+                rollout_head_log_probs=draw_q,
+                head_mask=ids >= 0,
+                advantages=advantage * mask,
                 mode=mode,
+                estimator=estimator,
             ),
         )
         if replay:
@@ -224,6 +231,12 @@ def _check_loss(
         ]
         batch["rollout_sampling_mask_ids"] = [mask._as_tensors()[0] for mask in supports]
         batch["rollout_sampling_mask_offsets"] = [mask._as_tensors()[1] for mask in supports]
+    if estimator == "monte_carlo":
+        batch.pop("rollout_topk_token_ids", None)
+        batch.pop("rollout_topk_lengths", None)
+        batch.pop("rollout_topk_log_probs")
+        batch["rollout_mc_token_ids"] = [ids.cpu().numpy().astype("int32") for ids in draw_ids]
+        batch["rollout_mc_log_probs"] = [logps.cpu().numpy() for logps in draw_logps]
     # A reference identical to the actor must give zero KL, including with a padded vocabulary.
     with torch.no_grad():
         batch["ref_log_probs"] = get_log_probs_and_entropy(
@@ -272,6 +285,8 @@ def _worker(rank: int, rendezvous: str, backend: str) -> None:
                 _check_loss(tp, cp, layout, mode, device)
                 for use_kl in (False, True):
                     _check_loss(tp, cp, layout, mode, device, replay=True, use_kl=use_kl)
+                for replay in (False, True):
+                    _check_loss(tp, cp, layout, mode, device, replay=replay, use_kl=False, estimator="monte_carlo")
         # Model-precision logits where one CP rank scores no row in the micro-batch: every
         # CP rank must all-reduce the same dtype, or the collective fails (Gloo) or hangs (NCCL).
         for layout in ("allgather", "bshd_allgather"):
