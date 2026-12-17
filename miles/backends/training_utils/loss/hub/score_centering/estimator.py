@@ -5,6 +5,7 @@ head residual must be detached: differentiating either changes the estimator.
 """
 
 from dataclasses import dataclass, fields
+from typing import Literal
 
 import torch
 
@@ -19,7 +20,10 @@ from miles.backends.training_utils.loss.hub.score_centering.masks import (
 
 @dataclass(frozen=True)
 class ScoreCenteringInputs:
-    """Sample tensors are [tokens]; head tensors and mask are [tokens, candidates]."""
+    """Sample tensors are [tokens]; head tensors and mask are [tokens, candidates].
+
+    With monte_carlo, candidates are independent sampler draws, including repeats.
+    """
 
     train_log_probs: torch.Tensor
     train_head_log_probs: torch.Tensor
@@ -32,6 +36,7 @@ class ScoreCenteringInputs:
     mis_low: float = 0.5
     mis_high: float = 5.0
     eps: float = 1e-6
+    estimator: Literal["rollout_head_trainer_tail", "monte_carlo"] = "rollout_head_trainer_tail"
 
     def __post_init__(self) -> None:
         if (
@@ -44,6 +49,8 @@ class ScoreCenteringInputs:
             or self.head_mask.shape != self.train_head_log_probs.shape
         ):
             raise ValueError("Score-centering sample tensors must be [tokens] and head tensors [tokens, candidates]")
+        if self.estimator == "monte_carlo" and ((self.advantages.detach() != 0) & ~self.head_mask.any(-1)).any():
+            raise ValueError("Monte Carlo score centering needs at least one sample per active token")
 
 
 @dataclass(frozen=True)
@@ -51,42 +58,63 @@ class ScoreCenteringMetrics:
     """Detached per-token diagnostics before the training loss reducer."""
 
     correction: torch.Tensor
-    train_head_mass: torch.Tensor
-    rollout_head_mass: torch.Tensor
-    tail_ratio: torch.Tensor
+    train_head_mass: torch.Tensor | None
+    rollout_head_mass: torch.Tensor | None
+    tail_ratio: torch.Tensor | None
     importance_weight: torch.Tensor
 
     def as_log_dict(self) -> dict[str, torch.Tensor]:
-        """Map existing log names to the tensors without copying their storage."""
+        """Map present diagnostics to log names without copying their storage."""
         return {
-            f"sc_{field.name}": getattr(self, field.name) for field in fields(self)
+            f"sc_{field.name}": value for field in fields(self) if (value := getattr(self, field.name)) is not None
         }  # config-access-exempt: metric field name comes from dataclasses.fields on this record
+
+
+def estimate_correction(
+    inputs: ScoreCenteringInputs,
+    sampling,
+    active: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor | None, torch.Tensor | None]:
+    """Return the per-token correction and optional head/tail diagnostics."""
+    train_head = sanitize_head_log_probs(inputs.train_head_log_probs, inputs.head_mask, active)
+    rollout_head = sanitize_head_log_probs(inputs.rollout_head_log_probs, inputs.head_mask, active)
+    if inputs.estimator == "monte_carlo":
+        with torch.no_grad():
+            weights = sampling.sample_weight(drop_inactive_nan(train_head - rollout_head, active, 0.0))
+            weights = weights.masked_fill(~inputs.head_mask, 0.0)
+        correction = (weights * scored_log_probs(train_head, weights)).sum(-1)
+        correction = correction / inputs.head_mask.sum(-1).clamp_min(1)
+        return correction, None, None, None
+    elif inputs.estimator == "rollout_head_trainer_tail":
+        with torch.no_grad():
+            p, q = head_probs(train_head, inputs.head_mask), head_probs(rollout_head, inputs.head_mask)
+            p_mass, q_mass = p.sum(-1), q.sum(-1)
+            rho = (1 - q_mass).clamp_min(inputs.eps) / (1 - p_mass).clamp_min(inputs.eps)
+            alpha = sampling.tail_scale(rho, p.dtype)
+            residual = sampling.head_mass(p, q, train_head - rollout_head) - alpha.unsqueeze(-1) * p
+        correction = (residual * scored_log_probs(train_head, residual)).sum(-1)
+        return correction, p_mass, q_mass, rho
+    else:
+        raise ValueError(f"Unknown score-centering estimator: {inputs.estimator}")
 
 
 def score_centering_loss(inputs: ScoreCenteringInputs) -> tuple[torch.Tensor, ScoreCenteringMetrics]:
     """Return unreduced token losses and detached token metrics.
 
     Inputs have shape [tokens], except head tensors/mask [tokens, candidates].
-    Missing head slots have a false mask. Tail masses use the appendix's floor;
-    cancellation is exact for a full distribution, approximate for a true tail
-    that differs from the modeled, rescaled trainer tail.
+    Missing head slots have a false mask. The default estimator uses rollout
+    probabilities on the head and a rescaled trainer tail; monte_carlo averages
+    the supplied sampler draws without a tail approximation.
     """
     sampling = importance_sampling(
         inputs.mode, tis_clip=inputs.tis_clip, mis_low=inputs.mis_low, mis_high=inputs.mis_high
     )
     active = inputs.advantages.detach() != 0
-    train_head = sanitize_head_log_probs(inputs.train_head_log_probs, inputs.head_mask, active)
-    rollout_head = sanitize_head_log_probs(inputs.rollout_head_log_probs, inputs.head_mask, active)
+    correction, p_mass, q_mass, rho = estimate_correction(inputs, sampling, active)
     with torch.no_grad():
-        p, q = head_probs(train_head, inputs.head_mask), head_probs(rollout_head, inputs.head_mask)
-        p_mass, q_mass = p.sum(-1), q.sum(-1)
-        rho = (1 - q_mass).clamp_min(inputs.eps) / (1 - p_mass).clamp_min(inputs.eps)
-        alpha = sampling.tail_scale(rho, p.dtype)
-        residual = sampling.head_mass(p, q, train_head - rollout_head) - alpha.unsqueeze(-1) * p
         weight = sampling.sample_weight(
             drop_inactive_nan(inputs.train_log_probs - inputs.rollout_log_probs, active, 0.0)
         )
-    correction = (residual * scored_log_probs(train_head, residual)).sum(-1)
     loss = -inputs.advantages.detach() * (weight * scored_log_probs(inputs.train_log_probs, weight) - correction)
     return loss, ScoreCenteringMetrics(
         correction=correction.detach(),
