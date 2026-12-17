@@ -139,6 +139,7 @@ class AlgoConfig(BaseConfig):
             ),
         ),
     ] = "policy_loss"
+    score_centering_mc_samples: int = 0
     score_centering_is: A[str, Arg(choices=["none", "tis", "mis"])] = "none"
     score_centering_tis_clip: A[float, Arg()] = 2.0
     score_centering_mis_low: A[float, Arg()] = 0.5
