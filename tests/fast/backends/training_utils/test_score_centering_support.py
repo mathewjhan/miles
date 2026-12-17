@@ -10,9 +10,18 @@ from miles.backends.training_utils.loss.hub.score_centering import selected_log_
 @pytest.mark.parametrize("temperature", [0.7, 1.3])
 @pytest.mark.parametrize("chunk_size", [1, -1])
 @pytest.mark.parametrize("with_entropy", [False, True])
-def test_support_scores_gradients_and_saved_state(dtype, temperature, chunk_size, with_entropy):
+@pytest.mark.parametrize(
+    "ids",
+    [
+        [[3, 3, 7, 11], [8, 8, -1, -1], [2, -1, -1, -1], [7, 7, 3, -1]],
+        [[11, 3, 3, -1, 11], [8, 8, -1, 8, 8], [-1, 2, 2, -1, 0], [3, 3, 7, -1, 7]],
+    ],
+    ids=["all_candidates", "subset_with_repeats"],
+)
+def test_support_scores_gradients_and_saved_state(dtype, temperature, chunk_size, with_entropy, ids):
     logits = torch.randn(4, 31, generator=torch.Generator().manual_seed(72), dtype=dtype).requires_grad_()
-    ids = torch.tensor([[3, 3, 7, 11], [8, 8, -1, -1], [2, -1, -1, -1], [7, 7, 3, -1]])
+    ids = torch.tensor(ids)
+    support_ids = torch.tensor([[3, 7, 11], [8, -1, -1], [-1, -1, -1], [7, 3, -1]])
     saved = []
     with torch.autograd.graph.saved_tensors_hooks(
         lambda value: saved.append(value.shape) or value, lambda value: value
@@ -24,13 +33,13 @@ def test_support_scores_gradients_and_saved_state(dtype, temperature, chunk_size
             temperature=temperature,
             chunk_size=chunk_size,
             with_entropy=with_entropy,
-            sampling_support=True,
+            support_ids=support_ids,
         )
     assert all(31 not in shape for shape in saved)
     reference_logits = logits.detach().clone().requires_grad_()
     support = torch.zeros_like(logits, dtype=torch.bool)
     for row in range(len(ids)):
-        support[row, ids[row, 1:][ids[row, 1:] >= 0]] = True
+        support[row, support_ids[row][support_ids[row] >= 0]] = True
     active = support.any(-1)
     dtype_work = torch.float64 if dtype == torch.float64 else torch.float32
     work = (reference_logits.to(dtype_work) / temperature).masked_fill(~support, -torch.inf)
@@ -49,10 +58,26 @@ def test_support_scores_gradients_and_saved_state(dtype, temperature, chunk_size
     assert torch.count_nonzero(logits.grad[~support]) == 0
 
 
-def test_empty_support_response():
-    logits = torch.empty(0, 31, requires_grad=True)
+@pytest.mark.parametrize("num_rows", [0, 2])
+@pytest.mark.parametrize("token_id", [0, -1])
+def test_empty_support_response(num_rows, token_id):
+    logits = torch.zeros(num_rows, 31, requires_grad=True)
     selected, entropy = selected_log_probs_and_entropy(
-        logits, torch.empty(0, 4, dtype=torch.long), sampling_support=True, with_entropy=True
+        logits,
+        torch.full((num_rows, 4), token_id, dtype=torch.long),
+        support_ids=torch.empty(num_rows, 0, dtype=torch.long),
+        with_entropy=True,
     )
     (selected.sum() + entropy.sum()).backward()
-    assert logits.grad.shape == logits.shape
+    torch.testing.assert_close(selected, torch.zeros(num_rows, 4))
+    torch.testing.assert_close(entropy, torch.zeros(num_rows))
+    torch.testing.assert_close(logits.grad, torch.zeros_like(logits))
+
+
+@pytest.mark.parametrize("field", ["token_ids", "support_ids"])
+@pytest.mark.parametrize("bad_ids", [[0, 1], [[0]], [[0, 5], [0, 1]], [[0, -2], [0, 1]]])
+def test_scoring_validates_id_tensors(field, bad_ids):
+    ids = {"token_ids": torch.zeros(2, 1, dtype=torch.long), "support_ids": torch.zeros(2, 1, dtype=torch.long)}
+    ids[field] = torch.tensor(bad_ids)
+    with pytest.raises(ValueError, match="token ID"):
+        selected_log_probs_and_entropy(torch.zeros(2, 8), vocab_size=5, **ids)

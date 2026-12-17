@@ -371,9 +371,10 @@ def test_selected_log_probs_rejects_invalid_vocabulary_size(vocab_size: int) -> 
         selected_log_probs(logits, token_ids, vocab_size=vocab_size)
 
 
-def test_selected_log_probs_gradcheck_and_empty_response() -> None:
-    logits = torch.randn(2, 4, dtype=torch.float64, requires_grad=True)
-    ids = torch.tensor([[0, 2, -1], [1, 3, 1]])
+@pytest.mark.parametrize("ids", [[[0, 2, -1], [1, 3, 1]], [[-1, -1, -1], [-1, -1, -1]]])
+def test_selected_log_probs_gradcheck_and_empty_response(ids: list[list[int]]) -> None:
+    logits = torch.randn(2, 4, generator=torch.Generator().manual_seed(13), dtype=torch.float64, requires_grad=True)
+    ids = torch.tensor(ids)
     assert torch.autograd.gradcheck(lambda x: selected_log_probs(x, ids), (logits,))
     empty = logits[:0]
     result = selected_log_probs(empty, ids[:0])
@@ -382,13 +383,16 @@ def test_selected_log_probs_gradcheck_and_empty_response() -> None:
     torch.testing.assert_close(logits.grad, torch.zeros_like(logits))
 
 
-@pytest.mark.parametrize("sampling_support", [False, True])
+@pytest.mark.parametrize("with_support", [False, True])
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16, torch.float32, torch.float64])
-def test_empty_rows_have_the_non_empty_dtype(dtype: torch.dtype, sampling_support: bool) -> None:
+def test_empty_rows_have_the_non_empty_dtype(dtype: torch.dtype, with_support: bool) -> None:
     # Under all-gather CP a rank without response rows all-reduces these outputs with ranks that have rows.
     logits = torch.randn(2, 4).to(dtype)
     ids = torch.tensor([[0, 2], [1, 3]])
-    rows = selected_log_probs_and_entropy(logits, ids, with_entropy=True, sampling_support=sampling_support)
-    empty = selected_log_probs_and_entropy(logits[:0], ids[:0], with_entropy=True, sampling_support=sampling_support)
+    support_ids = ids if with_support else None
+    rows = selected_log_probs_and_entropy(logits, ids, with_entropy=True, support_ids=support_ids)
+    empty = selected_log_probs_and_entropy(
+        logits[:0], ids[:0], with_entropy=True, support_ids=support_ids[:0] if support_ids is not None else None
+    )
     assert [value.dtype for value in empty] == [value.dtype for value in rows]
     assert empty[0].shape == (0, 2) and empty[1].shape == (0,)
